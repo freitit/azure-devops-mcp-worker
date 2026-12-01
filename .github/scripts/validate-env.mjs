@@ -8,25 +8,35 @@ import process from "node:process";
  */
 
 /**
- * @description Shared Cloudflare and OAuth secrets required whenever at least one Worker deploys.
+ * @description Shared Cloudflare deployment secrets required whenever at least one Worker deploys.
  */
-const SHARED_REQUIRED_VARIABLES = ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "OAUTH_ISSUER", "MCP_RESOURCE_URL"];
+const SHARED_REQUIRED_VARIABLES = ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"];
 
 /**
- * @description Additional secrets required only when deploying the MCP Worker (`azure-devops-mcp-worker`).
+ * @description Additional deployment secrets required only when deploying the Auth Worker (`azure-devops-mcp-auth`).
  */
-const MCP_REQUIRED_VARIABLES = ["AZURE_DEVOPS_ORG", "PERSONAL_ACCESS_TOKEN"];
+const AUTH_REQUIRED_VARIABLES = ["CLOUDFLARE_OAUTH_KV_ID"];
 
 /**
- * @description Optional secrets for the Auth Worker (`azure-devops-mcp-auth`).
+ * @description Additional deployment secrets required only when deploying the MCP Worker (`azure-devops-mcp-worker`).
  */
-const AUTH_OPTIONAL_VARIABLES = ["OAUTH_ACCESS_SECRET", "CLOUDFLARE_OAUTH_KV_ID"];
+const MCP_REQUIRED_VARIABLES = ["CLOUDFLARE_D1_DATABASE_ID"];
 
 /**
- * @description Optional secrets for the MCP Worker (`azure-devops-mcp-worker`).
+ * @description Optional GitHub secret overrides for the Auth Worker (`azure-devops-mcp-auth`).
+ * When unset on GitHub, existing values configured in the Cloudflare Worker Dashboard are preserved via `--keep-vars`.
+ */
+const AUTH_OPTIONAL_VARIABLES = ["OAUTH_ISSUER", "MCP_RESOURCE_URL", "OAUTH_ACCESS_SECRET"];
+
+/**
+ * @description Optional GitHub secret overrides for the MCP Worker (`azure-devops-mcp-worker`).
+ * When unset on GitHub, existing values configured in the Cloudflare Worker Dashboard are preserved via `--keep-vars`.
  */
 const MCP_OPTIONAL_VARIABLES = [
-  "CLOUDFLARE_D1_DATABASE_ID",
+  "OAUTH_ISSUER",
+  "MCP_RESOURCE_URL",
+  "AZURE_DEVOPS_ORG",
+  "PERSONAL_ACCESS_TOKEN",
   "MCP_ENABLED_TOOLSETS",
   "TELEGRAM_BOT_TOKEN",
   "TELEGRAM_CHAT_ID",
@@ -72,8 +82,8 @@ function validateDeploymentEnvironment() {
     return;
   }
 
-  const requiredVariables = [...SHARED_REQUIRED_VARIABLES, ...(deployMcp ? MCP_REQUIRED_VARIABLES : [])];
-  const optionalVariables = [...(deployAuth ? AUTH_OPTIONAL_VARIABLES : []), ...(deployMcp ? MCP_OPTIONAL_VARIABLES : [])];
+  const requiredVariables = [...SHARED_REQUIRED_VARIABLES, ...(deployAuth ? AUTH_REQUIRED_VARIABLES : []), ...(deployMcp ? MCP_REQUIRED_VARIABLES : [])];
+  const optionalVariables = Array.from(new Set([...(deployAuth ? AUTH_OPTIONAL_VARIABLES : []), ...(deployMcp ? MCP_OPTIONAL_VARIABLES : [])]));
 
   const missingRequiredVariables = [];
   const missingOptionalVariables = [];
@@ -87,7 +97,7 @@ function validateDeploymentEnvironment() {
   for (const variableName of optionalVariables) {
     if (isNullOrEmpty(process.env[variableName])) {
       missingOptionalVariables.push(variableName);
-      console.log(`::warning::Optional secret '${variableName}' is unset or empty. Continuing with fallback or disabled behavior.`);
+      console.log(`::notice::Optional GitHub secret '${variableName}' is unset; preserving Cloudflare Dashboard configuration (--keep-vars).`);
     }
   }
 

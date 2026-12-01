@@ -128,7 +128,7 @@ function deployWorkerTarget() {
       runWrangler(["d1", "migrations", "apply", targetProfile.d1DatabaseBinding, "--remote", "--config", effectiveConfigPath]);
     }
 
-    const deployArguments = ["deploy", "--config", effectiveConfigPath];
+    const deployArguments = ["deploy", "--config", effectiveConfigPath, "--keep-vars"];
 
     for (const variableName of targetProfile.plaintextVariables) {
       const rawValue = process.env[variableName];
