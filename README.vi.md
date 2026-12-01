@@ -76,7 +76,7 @@ Hệ thống kết hợp cấu hình mở trong file `wrangler.jsonc` và các k
 > 💡 Bảng dữ liệu sẽ được Worker tự động tạo khi chạy, bạn chỉ cần tạo Database instance 1 lần:
 
 - **Cách 1 (Qua Cloudflare Dashboard - Khuyên dùng):**
-  Vào Dashboard -> **Workers & Pages** -> chọn Worker `azure-devops-mcp-workers` -> **Settings** -> **Bindings** -> Chọn **Add** -> **D1 Database**:
+  Vào Dashboard -> **Workers & Pages** -> chọn Worker `azure-devops-mcp-worker` -> **Settings** -> **Bindings** -> Chọn **Add** -> **D1 Database**:
   - Variable name: `DB`
   - D1 database: Bấm **Create new database** đặt tên `azure-devops-mcp-db` -> **Save & Deploy**.
 - **Cách 2 (Qua CLI):**

@@ -174,7 +174,7 @@ export class AzureDevOpsClient implements IAzureDevOpsClient {
   private async fetchApi(path: string, options: RequestInit = {}): Promise<Response> {
     if (!this.personalAccessToken) {
       throw new Error(
-        "PERSONAL_ACCESS_TOKEN is missing or empty! Please configure the PERSONAL_ACCESS_TOKEN secret in Cloudflare Dashboard (Workers & Pages > azure-devops-mcp-workers > Settings > Variables and Secrets).",
+        "PERSONAL_ACCESS_TOKEN is missing or empty! Please configure the PERSONAL_ACCESS_TOKEN secret in Cloudflare Dashboard (Workers & Pages > azure-devops-mcp-worker > Settings > Variables and Secrets).",
       );
     }
     if (!this.organization) {

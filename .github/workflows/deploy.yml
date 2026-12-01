@@ -119,7 +119,7 @@ jobs:
         run: node .github/scripts/deploy-worker.mjs auth
 
   deploy-mcp-worker:
-    name: Deploy MCP Worker (azure-devops-mcp-workers)
+    name: Deploy MCP Worker (azure-devops-mcp-worker)
     needs:
       - validate-and-test
       - deploy-auth-worker

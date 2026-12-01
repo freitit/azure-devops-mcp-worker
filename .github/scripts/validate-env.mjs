@@ -13,7 +13,7 @@ import process from "node:process";
 const SHARED_REQUIRED_VARIABLES = ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "OAUTH_ISSUER", "MCP_RESOURCE_URL"];
 
 /**
- * @description Additional secrets required only when deploying the MCP Worker (`azure-devops-mcp-workers`).
+ * @description Additional secrets required only when deploying the MCP Worker (`azure-devops-mcp-worker`).
  */
 const MCP_REQUIRED_VARIABLES = ["AZURE_DEVOPS_ORG", "PERSONAL_ACCESS_TOKEN"];
 
@@ -23,7 +23,7 @@ const MCP_REQUIRED_VARIABLES = ["AZURE_DEVOPS_ORG", "PERSONAL_ACCESS_TOKEN"];
 const AUTH_OPTIONAL_VARIABLES = ["OAUTH_ACCESS_SECRET", "CLOUDFLARE_OAUTH_KV_ID"];
 
 /**
- * @description Optional secrets for the MCP Worker (`azure-devops-mcp-workers`).
+ * @description Optional secrets for the MCP Worker (`azure-devops-mcp-worker`).
  */
 const MCP_OPTIONAL_VARIABLES = [
   "CLOUDFLARE_D1_DATABASE_ID",
