@@ -76,7 +76,7 @@ The project combines non-sensitive configurations in `wrangler.jsonc` with encry
 > 💡 Database tables are provisioned automatically on first request. You only need to create the database instance once:
 
 - **Option A (Via Cloudflare Dashboard - Recommended):**
-  Navigate to Dashboard -> **Workers & Pages** -> select Worker `azure-devops-mcp-workers` -> **Settings** -> **Bindings** -> Click **Add** -> **D1 Database**:
+  Navigate to Dashboard -> **Workers & Pages** -> select Worker `azure-devops-mcp-worker` -> **Settings** -> **Bindings** -> Click **Add** -> **D1 Database**:
   - Variable name: `DB`
   - D1 database: Click **Create new database**, name it `azure-devops-mcp-db` -> **Save & Deploy**.
 - **Option B (Via CLI):**

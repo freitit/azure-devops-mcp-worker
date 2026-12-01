@@ -295,7 +295,7 @@ async function dispatchPublicRoute(request: Request, requestUrl: URL, environmen
 }
 
 /**
- * @description Cloudflare Worker default fetch handler for the MCP Resource Server (`azure-devops-mcp-workers`).
+ * @description Cloudflare Worker default fetch handler for the MCP Resource Server (`azure-devops-mcp-worker`).
  */
 export default {
   /**

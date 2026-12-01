@@ -48,7 +48,7 @@ export interface AuthWorkerEnvironment {
 }
 
 /**
- * @description Cloudflare Worker environment bindings for the MCP Resource Server Worker (`azure-devops-mcp-workers`).
+ * @description Cloudflare Worker environment bindings for the MCP Resource Server Worker (`azure-devops-mcp-worker`).
  */
 export interface McpWorkerEnvironment {
   /**

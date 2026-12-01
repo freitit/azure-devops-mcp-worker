@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "azure-devops-mcp-workers",
+  "name": "azure-devops-mcp-worker",
   "main": "src/workers/mcp-server.ts",
   "compatibility_date": "2026-11-30",
   "compatibility_flags": ["nodejs_compat"],
@@ -14,8 +14,8 @@
     "TELEGRAM_CHAT_ID": "",
     "OAUTH_ISSUER": "http://localhost:8788",
     "MCP_RESOURCE_URL": "http://localhost:8787/mcp",
-    "MCP_ALLOWED_HOSTNAMES": "localhost,127.0.0.1,[::1],azure-devops-mcp-workers.example.workers.dev",
-    "MCP_ALLOWED_ORIGIN_HOSTNAMES": "localhost,127.0.0.1,[::1],azure-devops-mcp-workers.example.workers.dev",
+    "MCP_ALLOWED_HOSTNAMES": "localhost,127.0.0.1,[::1],azure-devops-mcp-worker.example.workers.dev",
+    "MCP_ALLOWED_ORIGIN_HOSTNAMES": "localhost,127.0.0.1,[::1],azure-devops-mcp-worker.example.workers.dev",
     "MCP_CORS_ORIGIN": "http://localhost:8787",
   },
   "services": [

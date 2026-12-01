@@ -14,7 +14,7 @@ const NULL_GIT_SHA = "0000000000000000000000000000000000000000";
 const AUTH_ONLY_PATTERNS = [/^wrangler\.auth\.jsonc$/, /^src\/workers\/auth-server\.ts$/, /^src\/presentation\/controllers\/oauth-authorize\.controller\.ts$/];
 
 /**
- * @description Exact file paths or prefixes that affect only the MCP Worker (`azure-devops-mcp-workers`).
+ * @description Exact file paths or prefixes that affect only the MCP Worker (`azure-devops-mcp-worker`).
  */
 const MCP_ONLY_PATTERNS = [
   /^wrangler\.jsonc$/,
