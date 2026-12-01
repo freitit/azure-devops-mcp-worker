@@ -16,6 +16,11 @@ on:
           - auto
           - auth
           - mcp
+      environment:
+        description: "GitHub Environment name containing deployment secrets"
+        required: false
+        default: "private"
+        type: string
 
 permissions:
   contents: read
@@ -27,6 +32,7 @@ concurrency:
 jobs:
   validate-and-test:
     name: Detect Changes, Validate Secrets & Run Quality Gates
+    environment: ${{ inputs.environment || 'private' }}
     runs-on: ubuntu-latest
     outputs:
       deploy_auth: ${{ steps.changes.outputs.deploy_auth }}
@@ -93,6 +99,7 @@ jobs:
     name: Deploy Auth Worker (azure-devops-mcp-auth)
     needs: validate-and-test
     if: needs.validate-and-test.outputs.deploy_auth == 'true'
+    environment: ${{ inputs.environment || 'private' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -128,6 +135,7 @@ jobs:
       needs.validate-and-test.result == 'success' &&
       (needs.deploy-auth-worker.result == 'success' || needs.deploy-auth-worker.result == 'skipped') &&
       needs.validate-and-test.outputs.deploy_mcp == 'true'
+    environment: ${{ inputs.environment || 'private' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
