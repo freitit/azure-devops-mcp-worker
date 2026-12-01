@@ -1,0 +1,35 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "azure-devops-mcp-workers",
+  "main": "src/workers/mcp-server.ts",
+  "compatibility_date": "2026-11-30",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+  },
+  // Local/placeholder defaults for OAuth and origin/host guards; override per deployed environment.
+  "vars": {
+    "AZURE_DEVOPS_ORG": "example-org",
+    "MCP_ENABLED_TOOLSETS": "repos,wit,core,pipelines",
+    "TELEGRAM_CHAT_ID": "",
+    "OAUTH_ISSUER": "http://localhost:8788",
+    "MCP_RESOURCE_URL": "http://localhost:8787/mcp",
+    "MCP_ALLOWED_HOSTNAMES": "localhost,127.0.0.1,[::1],azure-devops-mcp-workers.example.workers.dev",
+    "MCP_ALLOWED_ORIGIN_HOSTNAMES": "localhost,127.0.0.1,[::1],azure-devops-mcp-workers.example.workers.dev",
+    "MCP_CORS_ORIGIN": "http://localhost:8787",
+  },
+  "services": [
+    {
+      "binding": "AUTH_SERVER",
+      "service": "azure-devops-mcp-auth",
+    },
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "azure-devops-mcp-db",
+      "database_id": "<YOUR_D1_DATABASE_ID>",
+      "migrations_dir": "migrations",
+    },
+  ],
+}

@@ -1,0 +1,162 @@
+name: Deploy Cloudflare Workers (Auth + MCP)
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Which Worker(s) to deploy"
+        required: false
+        default: "both"
+        type: choice
+        options:
+          - both
+          - auto
+          - auth
+          - mcp
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-cloudflare-workers
+  cancel-in-progress: false
+
+jobs:
+  validate-and-test:
+    name: Detect Changes, Validate Secrets & Run Quality Gates
+    runs-on: ubuntu-latest
+    outputs:
+      deploy_auth: ${{ steps.changes.outputs.deploy_auth }}
+      deploy_mcp: ${{ steps.changes.outputs.deploy_mcp }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Detect affected Cloudflare Workers
+        id: changes
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
+          GITHUB_SHA: ${{ github.sha }}
+          DISPATCH_TARGET: ${{ inputs.target }}
+        run: node .github/scripts/detect-changes.mjs
+
+      - name: Validate required and optional secrets
+        env:
+          DEPLOY_AUTH: ${{ steps.changes.outputs.deploy_auth }}
+          DEPLOY_MCP: ${{ steps.changes.outputs.deploy_mcp }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_OAUTH_KV_ID: ${{ secrets.CLOUDFLARE_OAUTH_KV_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+          OAUTH_ISSUER: ${{ secrets.OAUTH_ISSUER }}
+          MCP_RESOURCE_URL: ${{ secrets.MCP_RESOURCE_URL }}
+          AZURE_DEVOPS_ORG: ${{ secrets.AZURE_DEVOPS_ORG }}
+          PERSONAL_ACCESS_TOKEN: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
+          OAUTH_ACCESS_SECRET: ${{ secrets.OAUTH_ACCESS_SECRET }}
+          MCP_ENABLED_TOOLSETS: ${{ secrets.MCP_ENABLED_TOOLSETS }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+          MCP_ALLOWED_HOSTNAMES: ${{ secrets.MCP_ALLOWED_HOSTNAMES }}
+          MCP_ALLOWED_ORIGIN_HOSTNAMES: ${{ secrets.MCP_ALLOWED_ORIGIN_HOSTNAMES }}
+          MCP_CORS_ORIGIN: ${{ secrets.MCP_CORS_ORIGIN }}
+        run: node .github/scripts/validate-env.mjs
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Check formatting
+        run: npm run format:check
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run unit and contract tests
+        run: npm test
+
+  deploy-auth-worker:
+    name: Deploy Auth Worker (azure-devops-mcp-auth)
+    needs: validate-and-test
+    if: needs.validate-and-test.outputs.deploy_auth == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Deploy Auth Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_OAUTH_KV_ID: ${{ secrets.CLOUDFLARE_OAUTH_KV_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+          OAUTH_ISSUER: ${{ secrets.OAUTH_ISSUER }}
+          MCP_RESOURCE_URL: ${{ secrets.MCP_RESOURCE_URL }}
+          OAUTH_ACCESS_SECRET: ${{ secrets.OAUTH_ACCESS_SECRET }}
+        run: node .github/scripts/deploy-worker.mjs auth
+
+  deploy-mcp-worker:
+    name: Deploy MCP Worker (azure-devops-mcp-workers)
+    needs:
+      - validate-and-test
+      - deploy-auth-worker
+    if: |
+      always() &&
+      needs.validate-and-test.result == 'success' &&
+      (needs.deploy-auth-worker.result == 'success' || needs.deploy-auth-worker.result == 'skipped') &&
+      needs.validate-and-test.outputs.deploy_mcp == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Apply D1 migrations and deploy MCP Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_OAUTH_KV_ID: ${{ secrets.CLOUDFLARE_OAUTH_KV_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+          OAUTH_ISSUER: ${{ secrets.OAUTH_ISSUER }}
+          MCP_RESOURCE_URL: ${{ secrets.MCP_RESOURCE_URL }}
+          AZURE_DEVOPS_ORG: ${{ secrets.AZURE_DEVOPS_ORG }}
+          PERSONAL_ACCESS_TOKEN: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
+          MCP_ENABLED_TOOLSETS: ${{ secrets.MCP_ENABLED_TOOLSETS }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+          MCP_ALLOWED_HOSTNAMES: ${{ secrets.MCP_ALLOWED_HOSTNAMES }}
+          MCP_ALLOWED_ORIGIN_HOSTNAMES: ${{ secrets.MCP_ALLOWED_ORIGIN_HOSTNAMES }}
+          MCP_CORS_ORIGIN: ${{ secrets.MCP_CORS_ORIGIN }}
+        run: node .github/scripts/deploy-worker.mjs mcp
