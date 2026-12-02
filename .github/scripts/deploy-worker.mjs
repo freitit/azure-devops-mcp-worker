@@ -52,6 +52,110 @@ function runWrangler(commandArguments) {
 }
 
 /**
+ * @description Strips JSONC line (`//`), block (`/* *\/`) comments, and trailing commas outside quoted JSON string literals
+ * so URLs containing `//` inside string values are preserved intact before `JSON.parse`.
+ * @param rawContent Raw JSONC file text.
+ * @returns Valid strict JSON text ready for `JSON.parse`.
+ */
+export function stripJsoncCommentsAndTrailingCommas(rawContent) {
+  let withoutComments = "";
+  let index = 0;
+  let inString = false;
+  let isEscaped = false;
+
+  while (index < rawContent.length) {
+    const currentChar = rawContent[index];
+    const nextChar = rawContent[index + 1];
+
+    if (inString) {
+      withoutComments += currentChar;
+      if (isEscaped) {
+        isEscaped = false;
+      } else if (currentChar === "\\") {
+        isEscaped = true;
+      } else if (currentChar === '"') {
+        inString = false;
+      }
+      index += 1;
+      continue;
+    }
+
+    if (currentChar === '"') {
+      inString = true;
+      withoutComments += currentChar;
+      index += 1;
+      continue;
+    }
+
+    if (currentChar === "/" && nextChar === "/") {
+      index += 2;
+      while (index < rawContent.length && rawContent[index] !== "\n") {
+        index += 1;
+      }
+      continue;
+    }
+
+    if (currentChar === "/" && nextChar === "*") {
+      index += 2;
+      while (index < rawContent.length && !(rawContent[index] === "*" && rawContent[index + 1] === "/")) {
+        index += 1;
+      }
+      index += 2;
+      continue;
+    }
+
+    withoutComments += currentChar;
+    index += 1;
+  }
+
+  let normalizedJson = "";
+  index = 0;
+  inString = false;
+  isEscaped = false;
+
+  while (index < withoutComments.length) {
+    const currentChar = withoutComments[index];
+
+    if (inString) {
+      normalizedJson += currentChar;
+      if (isEscaped) {
+        isEscaped = false;
+      } else if (currentChar === "\\") {
+        isEscaped = true;
+      } else if (currentChar === '"') {
+        inString = false;
+      }
+      index += 1;
+      continue;
+    }
+
+    if (currentChar === '"') {
+      inString = true;
+      normalizedJson += currentChar;
+      index += 1;
+      continue;
+    }
+
+    if (currentChar === ",") {
+      let lookaheadIndex = index + 1;
+      while (lookaheadIndex < withoutComments.length && /\s/.test(withoutComments[lookaheadIndex])) {
+        lookaheadIndex += 1;
+      }
+      const nextTokenChar = withoutComments[lookaheadIndex];
+      if (nextTokenChar === "}" || nextTokenChar === "]") {
+        index += 1;
+        continue;
+      }
+    }
+
+    normalizedJson += currentChar;
+    index += 1;
+  }
+
+  return normalizedJson;
+}
+
+/**
  * @description Builds a temporary 0600 JSON secrets file containing only non-empty secrets
  * so secret values never appear on CLI arguments or console output.
  * @param secretVariableNames List of secret environment variable names to collect.
@@ -84,23 +188,45 @@ function writeTemporarySecretsFile(secretVariableNames) {
 }
 
 /**
- * @description Creates a temporary Wrangler configuration file in the workspace root when
- * an optional resource ID secret (`CLOUDFLARE_OAUTH_KV_ID` / `CLOUDFLARE_D1_DATABASE_ID`)
- * overrides a public placeholder in `wrangler*.jsonc`.
+ * @description Produces a sanitized Wrangler configuration object from JSONC content by stripping any `vars`
+ * block (preventing `--keep-vars` from overwriting Dashboard-managed variables) and enforcing `keep_vars: true`.
+ * @param rawConfigContent Raw JSONC configuration file content.
+ * @param resourceIdPlaceholder Placeholder string for the resource identifier.
+ * @param resourceIdOverride Optional replacement resource identifier value.
+ * @returns Sanitized Wrangler configuration object safe for CI deployment.
+ */
+export function buildSanitizedWranglerConfiguration(rawConfigContent, resourceIdPlaceholder, resourceIdOverride) {
+  let updatedConfigContent = rawConfigContent;
+  if (resourceIdOverride && resourceIdOverride.trim() !== "") {
+    updatedConfigContent = updatedConfigContent.replace(resourceIdPlaceholder, resourceIdOverride.trim());
+  }
+
+  const parsedConfiguration = JSON.parse(stripJsoncCommentsAndTrailingCommas(updatedConfigContent));
+  // Strip config-file `vars` so `wrangler deploy --keep-vars` never overwrites Cloudflare Dashboard variables.
+  delete parsedConfiguration.vars;
+  parsedConfiguration.keep_vars = true;
+
+  return parsedConfiguration;
+}
+
+/**
+ * @description Always builds a temporary sanitized Wrangler configuration file in the workspace root
+ * with `vars` stripped and `keep_vars: true` enforced, substituting optional resource IDs
+ * (`CLOUDFLARE_OAUTH_KV_ID` / `CLOUDFLARE_D1_DATABASE_ID`) when provided.
  * @param targetName Target Worker key (`auth` or `mcp`).
  * @param targetProfile Target deployment profile configuration.
- * @returns Path to the effective Wrangler config and a flag indicating whether it is temporary.
+ * @returns Path to the temporary sanitized Wrangler config and cleanup flag (`isTemporaryConfig: true`).
  */
 function resolveConfigurationFile(targetName, targetProfile) {
   const resourceId = process.env[targetProfile.resourceIdEnvironmentVariable];
-  if (!resourceId || resourceId.trim() === "") {
-    return { effectiveConfigPath: targetProfile.configurationFile, isTemporaryConfig: false };
-  }
-
   const rawConfigContent = fs.readFileSync(targetProfile.configurationFile, "utf8");
-  const updatedConfigContent = rawConfigContent.replace(targetProfile.resourceIdPlaceholder, resourceId.trim());
+  const sanitizedConfiguration = buildSanitizedWranglerConfiguration(rawConfigContent, targetProfile.resourceIdPlaceholder, resourceId);
+
   const temporaryConfigPath = `.wrangler-ci-${targetName}-${process.pid}.jsonc`;
-  fs.writeFileSync(temporaryConfigPath, updatedConfigContent, { encoding: "utf8", mode: 0o600 });
+  fs.writeFileSync(temporaryConfigPath, `${JSON.stringify(sanitizedConfiguration, null, 2)}\n`, {
+    encoding: "utf8",
+    mode: 0o600,
+  });
 
   return { effectiveConfigPath: temporaryConfigPath, isTemporaryConfig: true };
 }
@@ -141,7 +267,7 @@ function deployWorkerTarget() {
       deployArguments.push("--secrets-file", temporarySecretsPath);
     }
 
-    console.log(`Deploying Worker using '${targetProfile.configurationFile}'...`);
+    console.log(`Deploying Worker using sanitized '${targetProfile.configurationFile}'...`);
     runWrangler(deployArguments);
     console.log(`Deployment succeeded for target '${targetName}'.`);
   } finally {
@@ -154,4 +280,7 @@ function deployWorkerTarget() {
   }
 }
 
-deployWorkerTarget();
+const isDirectExecution = process.argv[1]?.endsWith("deploy-worker.mjs");
+if (isDirectExecution) {
+  deployWorkerTarget();
+}
