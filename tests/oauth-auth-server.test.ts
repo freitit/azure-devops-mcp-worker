@@ -782,4 +782,85 @@ describe("OAuth 2.1 Authorization Server (RFC 8414, CIMD, Consent UI, PKCE S256 
       await expect(authServerEntrypoint.validateToken("https://unknown-resource.example/mcp", refreshedPayload.access_token)).rejects.toThrow(TypeError);
     });
   });
+
+  describe("OpenID Connect Discovery 1.0 (/.well-known/openid-configuration & /.well-known/jwks.json)", () => {
+    it("publishes compliant OpenID Connect Discovery 1.0 metadata with OIDC REQUIRED fields, PKCE S256, CIMD enabled, and NO registration_endpoint", async () => {
+      const response = await authServerEntrypoint.fetch(
+        new Request(`${DEFAULT_OAUTH_ISSUER_URL}/.well-known/openid-configuration`, {
+          headers: { Origin: "https://client.example.com" },
+        }),
+      );
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("application/json");
+      expect(response.headers.get("access-control-allow-origin")).toBe("https://client.example.com");
+      expect(response.headers.get("vary")).toContain("Origin");
+
+      const metadata = (await response.json()) as Record<string, unknown>;
+      expect(metadata.issuer).toBe(DEFAULT_OAUTH_ISSUER_URL);
+      expect(metadata.authorization_endpoint).toBe(`${DEFAULT_OAUTH_ISSUER_URL}/oauth/authorize`);
+      expect(metadata.token_endpoint).toBe(`${DEFAULT_OAUTH_ISSUER_URL}/oauth/token`);
+      expect(metadata.revocation_endpoint).toBe(`${DEFAULT_OAUTH_ISSUER_URL}/oauth/token`);
+      expect(metadata.jwks_uri).toBe(`${DEFAULT_OAUTH_ISSUER_URL}/.well-known/jwks.json`);
+      expect(metadata.response_types_supported).toEqual(["code"]);
+      expect(metadata.subject_types_supported).toEqual(["public"]);
+      expect(metadata.id_token_signing_alg_values_supported).toEqual(["RS256"]);
+      expect(metadata.code_challenge_methods_supported).toContain("S256");
+      expect(metadata.scopes_supported).toEqual(["mcp:read", "mcp:write", "offline_access"]);
+      expect(metadata.client_id_metadata_document_supported).toBe(true);
+      expect(metadata.authorization_response_iss_parameter_supported).toBe(true);
+      expect(metadata.registration_endpoint).toBeUndefined();
+    });
+
+    it("supports HEAD, OPTIONS, and 405 Method Not Allowed on OIDC Discovery and serves /.well-known/jwks.json", async () => {
+      const headDiscoveryResponse = await authServerEntrypoint.fetch(new Request(`${DEFAULT_OAUTH_ISSUER_URL}/.well-known/openid-configuration`, { method: "HEAD" }));
+      expect(headDiscoveryResponse.status).toBe(200);
+      expect(await headDiscoveryResponse.text()).toBe("");
+
+      const optionsDiscoveryResponse = await authServerEntrypoint.fetch(
+        new Request(`${DEFAULT_OAUTH_ISSUER_URL}/.well-known/openid-configuration`, {
+          method: "OPTIONS",
+          headers: { Origin: "https://client.example.com" },
+        }),
+      );
+      expect(optionsDiscoveryResponse.status).toBe(204);
+      expect(optionsDiscoveryResponse.headers.get("access-control-allow-origin")).toBe("https://client.example.com");
+
+      const postDiscoveryResponse = await authServerEntrypoint.fetch(new Request(`${DEFAULT_OAUTH_ISSUER_URL}/.well-known/openid-configuration`, { method: "POST" }));
+      expect(postDiscoveryResponse.status).toBe(405);
+      expect(postDiscoveryResponse.headers.get("allow")).toBe("GET, HEAD, OPTIONS");
+
+      const jwksGetResponse = await authServerEntrypoint.fetch(new Request(`${DEFAULT_OAUTH_ISSUER_URL}/.well-known/jwks.json`));
+      expect(jwksGetResponse.status).toBe(200);
+      expect(await jwksGetResponse.json()).toEqual({ keys: [] });
+
+      const jwksHeadResponse = await authServerEntrypoint.fetch(new Request(`${DEFAULT_OAUTH_ISSUER_URL}/.well-known/jwks.json`, { method: "HEAD" }));
+      expect(jwksHeadResponse.status).toBe(200);
+      expect(await jwksHeadResponse.text()).toBe("");
+
+      const jwksPostResponse = await authServerEntrypoint.fetch(new Request(`${DEFAULT_OAUTH_ISSUER_URL}/.well-known/jwks.json`, { method: "POST" }));
+      expect(jwksPostResponse.status).toBe(405);
+    });
+
+    it("supports both path-insertion and path-appending OIDC Discovery 1.0 URLs for path-based issuers and rejects mismatched paths with 404", async () => {
+      const tenantIssuerUrl = `${DEFAULT_OAUTH_ISSUER_URL}/tenant1`;
+      const tenantEnvironment = createAuthWorkerEnvironment({
+        OAUTH_ISSUER: tenantIssuerUrl,
+      });
+      const tenantAuthEntrypoint = new AuthServerEntrypointClass(createMockExecutionContext().executionContext, tenantEnvironment);
+
+      const pathInsertionResponse = await tenantAuthEntrypoint.fetch(new Request(`${DEFAULT_OAUTH_ISSUER_URL}/.well-known/openid-configuration/tenant1`));
+      expect(pathInsertionResponse.status).toBe(200);
+      const pathInsertionMetadata = (await pathInsertionResponse.json()) as Record<string, unknown>;
+      expect(pathInsertionMetadata.issuer).toBe(tenantIssuerUrl);
+      expect(pathInsertionMetadata.jwks_uri).toBe(`${DEFAULT_OAUTH_ISSUER_URL}/.well-known/jwks.json`);
+
+      const pathAppendingResponse = await tenantAuthEntrypoint.fetch(new Request(`${DEFAULT_OAUTH_ISSUER_URL}/tenant1/.well-known/openid-configuration`));
+      expect(pathAppendingResponse.status).toBe(200);
+      const pathAppendingMetadata = (await pathAppendingResponse.json()) as Record<string, unknown>;
+      expect(pathAppendingMetadata.issuer).toBe(tenantIssuerUrl);
+
+      const wrongRootDiscoveryResponse = await tenantAuthEntrypoint.fetch(new Request(`${DEFAULT_OAUTH_ISSUER_URL}/.well-known/openid-configuration`));
+      expect(wrongRootDiscoveryResponse.status).toBe(404);
+    });
+  });
 });

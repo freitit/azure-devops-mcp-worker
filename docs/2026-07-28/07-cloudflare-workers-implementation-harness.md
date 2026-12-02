@@ -1,4 +1,4 @@
-# 07 — Cloudflare Workers Implementation Harness (MCP `2026-07-28`)
+# 07 â€” Cloudflare Workers Implementation Harness (MCP `2026-07-28`)
 
 This document defines the binding **Cloudflare Workers implementation harness** for building and deploying a modern-only **MCP `2026-07-28`** server using Cloudflare's `agents` SDK, `@modelcontextprotocol/server` v2, and `@cloudflare/workers-oauth-provider`.
 
@@ -16,8 +16,8 @@ This document defines the binding **Cloudflare Workers implementation harness** 
 ### Prohibited Legacy Cloudflare & SDK v1 APIs
 
 - **MUST NOT** use `McpAgent` (`agents/mcp`), `McpAgent.serve()`, or `McpAgent.serveSSE()`. `McpAgent` is deprecated, feature-frozen, and bound to Durable Object protocol sessions.
-- **MUST NOT** install or import `@modelcontextprotocol/sdk` (v1) — `@modelcontextprotocol/server` v2 cannot run inside `McpAgent`, and SDK v1 mixes stateful legacy assumptions.
-- **MUST NOT** pass SDK v1 options (`bus`, `transport`, `storage`, `sessionIdGenerator`, `onsessioninitialized`, `onsessionclosed`, `enableJsonResponse`, `eventStore`, `allowedHosts`, `allowedOrigins`, `enableDnsRebindingProtection`, `retryInterval`) to `createMcpHandler` — the Agents wrapper throws `TypeError` on any of them.
+- **MUST NOT** install or import `@modelcontextprotocol/sdk` (v1) â€” `@modelcontextprotocol/server` v2 cannot run inside `McpAgent`, and SDK v1 mixes stateful legacy assumptions.
+- **MUST NOT** pass SDK v1 options (`bus`, `transport`, `storage`, `sessionIdGenerator`, `onsessioninitialized`, `onsessionclosed`, `enableJsonResponse`, `eventStore`, `allowedHosts`, `allowedOrigins`, `enableDnsRebindingProtection`, `retryInterval`) to `createMcpHandler` â€” the Agents wrapper throws `TypeError` on any of them.
 
 ---
 
@@ -146,9 +146,9 @@ export default {
 } satisfies ExportedHandler<Env>;
 ```
 
-- **NEVER** create a single global `McpServer` instance outside the factory — concurrent requests will fail with `"still serving another request"` or leak state.
-- **ALWAYS** set `legacy: "reject"` — without it, `agents/mcp/server` defaults to `legacy: "stateless"`, silently accepting legacy `2025-*` traffic.
-- **NEVER** `export default mcpHandler` directly — Wrangler interprets a function default export as a `WorkerEntrypoint` class. Always wrap inside an object `{ fetch(request, env, ctx) { ... } }` or an `OAuthResourceServer` / `OAuthProvider` instance.
+- **NEVER** create a single global `McpServer` instance outside the factory â€” concurrent requests will fail with `"still serving another request"` or leak state.
+- **ALWAYS** set `legacy: "reject"` â€” without it, `agents/mcp/server` defaults to `legacy: "stateless"`, silently accepting legacy `2025-*` traffic.
+- **NEVER** `export default mcpHandler` directly â€” Wrangler interprets a function default export as a `WorkerEntrypoint` class. Always wrap inside an object `{ fetch(request, env, ctx) { ... } }` or an `OAuthResourceServer` / `OAuthProvider` instance.
 
 ### 3.2 `CreateMcpHandlerOptions` Modern-Only Reference
 
@@ -270,7 +270,7 @@ const server = new McpServer(
 ```
 
 - **Key Requirement**: `key` **MUST** be at least 32 bytes (256 bits) stored in a Cloudflare Worker Secret so every Worker isolate verifies `requestState` identically.
-- **Integrity vs. Confidentiality**: `createRequestStateCodec` is **HMAC-SHA256 signed, not encrypted**—the client can base64url-decode `requestState` and read its payload. **NEVER** place secrets inside `requestState`; encrypt with Web Crypto AEAD (`AES-GCM`) if confidentiality is required.
+- **Integrity vs. Confidentiality**: `createRequestStateCodec` is **HMAC-SHA256 signed, not encrypted**â€”the client can base64url-decode `requestState` and read its payload. **NEVER** place secrets inside `requestState`; encrypt with Web Crypto AEAD (`AES-GCM`) if confidentiality is required.
 - Inside the handler, read verified state via `context.mcpReq.requestState<T>()`.
 
 ---
@@ -406,7 +406,7 @@ When signing users in through an upstream IdP (GitHub, Google, Microsoft Entra I
 
 ## 6. Durable Cross-Request State on Cloudflare Workers
 
-Because `createMcpHandler` isolates every request with a fresh `McpServer`, persist cross-request state using Cloudflare bindings keyed by authenticated `userId` (`getMcpAuthContext()?.props`) and an opaque handle—never by an MCP session ID:
+Because `createMcpHandler` isolates every request with a fresh `McpServer`, persist cross-request state using Cloudflare bindings keyed by authenticated `userId` (`getMcpAuthContext()?.props`) and an opaque handleâ€”never by an MCP session ID:
 
 | Binding             | Use Case                                                                                                                         |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------- |

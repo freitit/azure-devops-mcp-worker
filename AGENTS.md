@@ -68,7 +68,24 @@ All code additions and refactorings must adhere to Clean Architecture principles
    - Avoid using `any`. Always define explicit TypeScript interfaces or utility types for payload structures, external API responses, and database rows.
    - Maintain strict null checks (`strict: true`).
 
-4. **Formatting & Invariants**:
+4. **No Hardcoded Strings or Magic Numbers**:
+   - **Prohibit** inline hardcoded string literals (such as status values, HTTP header names, route paths, error codes, protocol identifiers, or configuration keys) and magic numbers (such as timeouts, byte limits, TTLs, or HTTP status codes) in application, domain, infrastructure, or presentation logic.
+   - **Require** using explicit `enum`s (or `as const` constant maps) and named `UPPER_SNAKE_CASE` constants for all fixed values.
+   - **Centralized & Modular Organization**: Constants and enums MUST be centrally managed and organized into logical, well-structured files (e.g., dedicated `constants/` directories or domain/layer-specific `*.constants.ts` and `*.enum.ts` modules) rather than scattered or duplicated across files.
+
+5. **Formatting & Invariants**:
    - Indentation: Exactly 2 or 4 spaces (consistent with the project file).
    - Character Encoding: UTF-8 without BOM.
    - Line Endings: Standard POSIX `\n` (LF) with a single final newline.
+
+---
+
+## 4. Authoritative Documentation & Research Rules
+
+1. **MCP Version Specifications (`docs/` & Official Website)**:
+   - For all Model Context Protocol (MCP) version specifications, wire formats, headers, error codes, and lifecycle rules, agents **MUST** read the repository's [`docs/`](./docs/README.md) harness and the official MCP specification website (`https://modelcontextprotocol.io/`).
+   - **Do NOT** infer, extrapolate, or rely on internal/prior knowledge, as MCP revisions differ significantly and assumptions cause specification violations.
+
+2. **Cloudflare Libraries & Runtime APIs**:
+   - When researching functions, types, or behaviors of Cloudflare libraries and Workers APIs (e.g., `agents`, `@cloudflare/workers-oauth-provider`, D1, KV, Service Bindings), agents **MUST** consult the official Cloudflare documentation on the official website.
+   - **Do NOT** read files inside `node_modules/` unnecessarily, as this wastes context tokens. Only inspect `node_modules/` as a last resort if official documentation is missing or ambiguous.

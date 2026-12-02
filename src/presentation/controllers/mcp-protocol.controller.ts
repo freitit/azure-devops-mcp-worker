@@ -1,9 +1,29 @@
-import { McpServer, originValidationResponse, type AuthInfo } from "@modelcontextprotocol/server";
+import { isJsonContentType, McpServer, originValidationResponse, type AuthInfo, type McpRequestContext } from "@modelcontextprotocol/server";
 import { createMcpHandler, getMcpAuthContext } from "agents/mcp/server";
 import type { ToolDispatcherService } from "../../application/services/tool-dispatcher.service";
 import type { ToolRegistryService } from "../../application/services/tool-registry.service";
 import type { AuthenticatedUserProps, McpWorkerEnvironment } from "../../domain/models/environment.model";
 import { convertInputSchemaToZodObject } from "../adapters/json-schema-to-zod.adapter";
+import {
+  ALLOWED_MCP_CORS_HEADERS,
+  ALLOWED_MCP_CORS_METHODS,
+  CANONICAL_MCP_ROUTE_PATH,
+  DEFAULT_FALLBACK_CORS_ORIGIN,
+  DEFAULT_LOOPBACK_HOSTNAMES,
+  HttpProtocolStatusCode,
+  JSON_RPC_VERSION,
+  JsonRpcProtocolErrorCode,
+  MAX_INSPECTED_JSON_RPC_BODY_BYTES,
+  MCP_CACHE_HINT_TTL_MILLISECONDS,
+  MCP_CACHE_SCOPE_PUBLIC,
+  MCP_CORS_MAX_AGE_SECONDS,
+  MCP_PROTOCOL_ERROR_MESSAGES,
+  MCP_SERVER_INSTRUCTIONS,
+  MCP_SERVER_NAME,
+  MCP_SERVER_TITLE,
+  MCP_SERVER_VERSION,
+  McpProtocolVersion,
+} from "../constants/mcp-protocol.constants";
 
 /**
  * @description Explicit CORS configuration contract matching `agents/mcp/server` `CreateStatelessMcpHandlerOptions.corsOptions`.
@@ -34,32 +54,6 @@ interface McpCorsOptions {
    */
   maxAge: number;
 }
-
-/**
- * @description Canonical MCP HTTP endpoint pathname enforced by `createMcpHandler`.
- */
-const CANONICAL_MCP_ROUTE_PATH = "/mcp";
-
-/**
- * @description Safe loopback hostnames always permitted for local development and tests.
- */
-const DEFAULT_LOOPBACK_HOSTNAMES: readonly string[] = ["localhost", "127.0.0.1", "[::1]"];
-
-/**
- * @description Strict HTTP methods allowed by CORS for the modern MCP `2026-07-28` endpoint.
- */
-const ALLOWED_MCP_CORS_METHODS = "POST, OPTIONS";
-
-/**
- * @description Strict HTTP headers allowed by CORS for the modern MCP `2026-07-28` endpoint without legacy session headers.
- */
-const ALLOWED_MCP_CORS_HEADERS = "Content-Type, Accept, Authorization, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Mcp-Param-project";
-
-/**
- * @description Server usage instructions returned in `server/discover` describing OAuth scopes and HITL workflow TTLs.
- */
-const MCP_SERVER_INSTRUCTIONS =
-  "Azure DevOps MCP server (protocol 2026-07-28). Read tools and action_get_status require scope mcp:read (or mcp:write). Mutating *_write tools require scope mcp:write and stage a Hold action with a 15-minute TTL for Telegram Human-in-the-Loop approval; poll progress with action_get_status.";
 
 /**
  * @description Per-request dispatch metadata forwarded from the resource server entrypoint into `McpProtocolController`.
@@ -93,11 +87,12 @@ export interface McpRequestDispatchContext {
 
 /**
  * @description Inbound driving port controller adapting HTTP requests to the official
- * `@modelcontextprotocol/server` v2 and Cloudflare `agents/mcp/server` strict `2026-07-28` stateless handler.
+ * `@modelcontextprotocol/server` v2 and Cloudflare `agents/mcp/server` dual-protocol stateless handler
+ * supporting MCP `2026-07-28` (`modern` envelope lane) and MCP `2025-11-25` (`legacy` stateless lane).
  */
 export class McpProtocolController {
   /**
-   * @description Applies the strict modern-only non-wildcard CORS policy and `Vary: Origin` header
+   * @description Applies the strict stateless non-wildcard CORS policy and `Vary: Origin` header
    * onto any `/mcp` HTTP Response, overriding permissive headers injected by upstream OAuth wrappers.
    * @param response Original HTTP Response returned by `originValidationResponse`, `createMcpHandler`, or `OAuthResourceServer`.
    * @param request Incoming HTTP request targeting `/mcp`.
@@ -170,7 +165,7 @@ export class McpProtocolController {
       },
       {
         route: CANONICAL_MCP_ROUTE_PATH,
-        legacy: "reject",
+        legacy: "stateless",
         allowedHostnames,
         allowedOriginHostnames,
         corsOptions,
@@ -182,8 +177,9 @@ export class McpProtocolController {
   }
 
   /**
-   * @description Handles incoming MCP HTTP requests strictly under protocol revision `2026-07-28`
-   * using Cloudflare's `createMcpHandler(..., { legacy: "reject" })`.
+   * @description Handles incoming MCP HTTP requests across both protocol revision `2026-07-28` (`modern`)
+   * and protocol revision `2025-11-25` (`legacy: "stateless"`), enforcing `Content-Type: application/json` (`415`)
+   * and rejecting JSON-RPC batch arrays (`400 -32600`) before dispatching into `createMcpHandler`.
    * @param request Incoming HTTP request targeting `/mcp`.
    * @param environment MCP Worker environment bindings.
    * @param toolDispatcher Application service executing tool calls.
@@ -201,22 +197,46 @@ export class McpProtocolController {
     dispatchContext?: McpRequestDispatchContext,
   ): Promise<Response> {
     const requestUrl = new URL(request.url);
-    const allowedHostnames = this.resolveAllowedHostnames(requestUrl, environment);
+    const allowedHostnames = this.resolveAllowedAllowedHostnamesIfPresent(requestUrl, environment);
     const allowedOriginHostnames = this.resolveAllowedOriginHostnames(request, environment);
     const corsOptions = this.resolveCorsOptions(request, environment);
 
-    // Construct a fresh strict modern-only stateless MCP handler delegating tool execution to the application layer.
-    const statelessHandler = createMcpHandler(() => this.createMcpServer(requestUrl.origin, toolDispatcher, toolRegistry, enabledToolsets, dispatchContext), {
-      route: CANONICAL_MCP_ROUTE_PATH,
-      legacy: "reject",
-      allowedHostnames,
-      allowedOriginHostnames,
-      corsOptions,
-      authContext: dispatchContext?.authContext,
-      onerror: (protocolError: Error): void => {
-        console.error("[MCP Protocol Error]", protocolError.message);
+    if (request.method.toUpperCase() === "POST") {
+      // Enforce Media Type check before transport Accept negotiation so non-JSON POSTs always return 415 instead of 406.
+      if (!isJsonContentType(request.headers.get("content-type"))) {
+        return this.applyStrictCorsHeaders(
+          this.createJsonRpcProtocolErrorResponse(HttpProtocolStatusCode.UnsupportedMediaType, JsonRpcProtocolErrorCode.InvalidRequest, MCP_PROTOCOL_ERROR_MESSAGES.UNSUPPORTED_MEDIA_TYPE),
+          request,
+          environment,
+        );
+      }
+
+      // Reject JSON-RPC batch arrays on both 2026-07-28 and 2025-11-25 to enforce protocol compliance and close scope bypasses.
+      const isBatchPayload = dispatchContext?.parsedBody !== undefined ? Array.isArray(dispatchContext.parsedBody) : await this.inspectBoundedBatchArray(request);
+      if (isBatchPayload) {
+        return this.applyStrictCorsHeaders(
+          this.createJsonRpcProtocolErrorResponse(HttpProtocolStatusCode.BadRequest, JsonRpcProtocolErrorCode.InvalidRequest, MCP_PROTOCOL_ERROR_MESSAGES.JSON_RPC_BATCH_NOT_SUPPORTED),
+          request,
+          environment,
+        );
+      }
+    }
+
+    // Construct a dual-protocol stateless handler selecting era-scoped supportedProtocolVersions per request.
+    const statelessHandler = createMcpHandler(
+      (requestContext: McpRequestContext) => this.createMcpServer(requestContext.era, requestUrl.origin, toolDispatcher, toolRegistry, enabledToolsets, dispatchContext),
+      {
+        route: CANONICAL_MCP_ROUTE_PATH,
+        legacy: "stateless",
+        allowedHostnames,
+        allowedOriginHostnames,
+        corsOptions,
+        authContext: dispatchContext?.authContext,
+        onerror: (protocolError: Error): void => {
+          console.error("[MCP Protocol Error]", protocolError.message);
+        },
       },
-    });
+    );
 
     if (dispatchContext?.parsedBody !== undefined || dispatchContext?.authInfo !== undefined) {
       return statelessHandler.fetch(request, {
@@ -230,6 +250,94 @@ export class McpProtocolController {
     }
 
     return statelessHandler.fetch(request);
+  }
+
+  /**
+   * @description Builds a standard JSON-RPC 2.0 HTTP error response for inbound transport and batch guard rejections.
+   * @param httpStatus HTTP response status code.
+   * @param errorCode JSON-RPC 2.0 error code integer.
+   * @param errorMessage Concise diagnostic error message.
+   * @returns HTTP Response containing the serialized JSON-RPC error object.
+   */
+  private createJsonRpcProtocolErrorResponse(httpStatus: number, errorCode: number, errorMessage: string): Response {
+    return Response.json(
+      {
+        jsonrpc: JSON_RPC_VERSION,
+        id: null,
+        error: {
+          code: errorCode,
+          message: errorMessage,
+        },
+      },
+      { status: httpStatus },
+    );
+  }
+
+  /**
+   * @description Safely inspects an unparsed `POST /mcp` request body up to `MAX_INSPECTED_JSON_RPC_BODY_BYTES`
+   * on a cloned stream to detect disallowed JSON-RPC batch arrays without consuming the original request body.
+   * Oversized, empty, or malformed JSON payloads return `false` so downstream handlers emit `413` or `-32700`.
+   * @param request Incoming HTTP `POST` request.
+   * @returns Promise resolving to `true` when the parsed JSON root value is an Array; `false` otherwise.
+   */
+  private async inspectBoundedBatchArray(request: Request): Promise<boolean> {
+    const rawContentLength = request.headers.get("content-length");
+    if (rawContentLength !== null) {
+      const declaredContentLength = Number(rawContentLength);
+      if (Number.isFinite(declaredContentLength) && declaredContentLength > MAX_INSPECTED_JSON_RPC_BODY_BYTES) {
+        return false;
+      }
+    }
+
+    const clonedRequest = request.clone();
+    if (clonedRequest.body === null) {
+      return false;
+    }
+
+    const streamReader = clonedRequest.body.getReader();
+    const textDecoder = new TextDecoder();
+    let totalBytesRead = 0;
+    let decodedText = "";
+    let exceededLimit = false;
+
+    try {
+      while (true) {
+        const { done, value: streamChunk } = await streamReader.read();
+        if (done) {
+          break;
+        }
+
+        totalBytesRead += streamChunk.byteLength;
+        if (totalBytesRead > MAX_INSPECTED_JSON_RPC_BODY_BYTES) {
+          exceededLimit = true;
+          // Do not await `streamReader.cancel()` on a teed clone because its promise waits for the sibling branch.
+          void streamReader.cancel().catch(() => undefined);
+          break;
+        }
+
+        decodedText += textDecoder.decode(streamChunk, { stream: true });
+      }
+    } catch {
+      return false;
+    } finally {
+      streamReader.releaseLock();
+    }
+
+    if (exceededLimit) {
+      return false;
+    }
+
+    try {
+      decodedText += textDecoder.decode();
+      if (decodedText.length === 0) {
+        return false;
+      }
+
+      const parsedValue: unknown = JSON.parse(decodedText);
+      return Array.isArray(parsedValue);
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -314,6 +422,16 @@ export class McpProtocolController {
     }
 
     return [...resolvedHostnames];
+  }
+
+  /**
+   * @description Resolves the `Host` header allowlist for `handleMcpRequest`, delegating to `resolveAllowedHostnames`.
+   * @param requestUrl Parsed URL of the incoming HTTP request.
+   * @param environment MCP Worker environment bindings.
+   * @returns Deduplicated list of permitted `Host` header hostnames.
+   */
+  private resolveAllowedAllowedHostnamesIfPresent(requestUrl: URL, environment: McpWorkerEnvironment): string[] {
+    return this.resolveAllowedHostnames(requestUrl, environment);
   }
 
   /**
@@ -402,11 +520,11 @@ export class McpProtocolController {
   }
 
   /**
-   * @description Builds strict modern-only `McpCorsOptions` overriding every default field in `agents/mcp/server`
+   * @description Builds strict stateless `McpCorsOptions` overriding every default field in `agents/mcp/server`
    * so legacy `GET`, `DELETE`, session headers, and wildcard `"*"` origins are never emitted.
    * When `MCP_CORS_ORIGIN` is explicitly configured, only matching configured origins are echoed (falling back to the first configured origin).
    * When `MCP_CORS_ORIGIN` is unset, valid HTTP/HTTPS incoming origins matching `allowedOriginHostnames` (including `MCP_ALLOWED_ORIGIN_HOSTNAMES`)
-   * are echoed, falling back to `MCP_RESOURCE_URL` origin or `http://localhost:8787`.
+   * are echoed, falling back to `MCP_RESOURCE_URL` origin or `DEFAULT_FALLBACK_CORS_ORIGIN`.
    * @param request Incoming HTTP request.
    * @param environment MCP Worker environment bindings.
    * @returns Complete non-wildcard `McpCorsOptions` object for `createMcpHandler`.
@@ -417,7 +535,7 @@ export class McpProtocolController {
       .filter((originValue): originValue is string => Boolean(originValue));
 
     const resourceOrigin = this.extractOriginFromUrl(environment.MCP_RESOURCE_URL);
-    const fallbackOrigin = resourceOrigin ?? "http://localhost:8787";
+    const fallbackOrigin = resourceOrigin ?? DEFAULT_FALLBACK_CORS_ORIGIN;
     const incomingOrigin = this.extractOriginFromUrl(request.headers.get("origin") ?? undefined);
 
     let resolvedOrigin: string;
@@ -435,13 +553,14 @@ export class McpProtocolController {
       methods: ALLOWED_MCP_CORS_METHODS,
       headers: ALLOWED_MCP_CORS_HEADERS,
       exposeHeaders: "",
-      maxAge: 86400,
+      maxAge: MCP_CORS_MAX_AGE_SECONDS,
     };
   }
 
   /**
-   * @description Instantiates a fresh stateless `McpServer` populated with server metadata, usage instructions,
-   * cache hints (`server/discover` and `tools/list`), and all active domain tools with full titles and annotations.
+   * @description Instantiates a fresh stateless `McpServer` tailored to the classified protocol era (`modern` `2026-07-28`
+   * or `legacy` `2025-11-25`) and populated with server metadata, icons, usage instructions, and all active domain tools.
+   * @param protocolEra Protocol era classified for this request by `createMcpHandler`.
    * @param requestOrigin Origin URL of the incoming request used to build absolute server icon URLs.
    * @param toolDispatcher Application service executing tool calls.
    * @param toolRegistry Application service providing active MCP tool definitions.
@@ -450,17 +569,40 @@ export class McpProtocolController {
    * @returns Configured `McpServer` instance ready to serve a single request exchange.
    */
   private createMcpServer(
+    protocolEra: McpRequestContext["era"],
     requestOrigin: string,
     toolDispatcher: ToolDispatcherService,
     toolRegistry: ToolRegistryService,
     enabledToolsets: string,
     dispatchContext?: McpRequestDispatchContext,
   ): McpServer {
+    // Isolate supportedProtocolVersions by era so `modern` serves strictly `2026-07-28` and `legacy` serves strictly `2025-11-25`.
+    const serverOptions =
+      protocolEra === "modern"
+        ? {
+            supportedProtocolVersions: [McpProtocolVersion.Modern20260728],
+            instructions: MCP_SERVER_INSTRUCTIONS,
+            cacheHints: {
+              "server/discover": {
+                ttlMs: MCP_CACHE_HINT_TTL_MILLISECONDS,
+                cacheScope: MCP_CACHE_SCOPE_PUBLIC,
+              },
+              "tools/list": {
+                ttlMs: MCP_CACHE_HINT_TTL_MILLISECONDS,
+                cacheScope: MCP_CACHE_SCOPE_PUBLIC,
+              },
+            },
+          }
+        : {
+            supportedProtocolVersions: [McpProtocolVersion.Legacy20251125],
+            instructions: MCP_SERVER_INSTRUCTIONS,
+          };
+
     const mcpServer = new McpServer(
       {
-        name: "Azure DevOps MCP",
-        title: "Azure DevOps MCP",
-        version: "1.0.0",
+        name: MCP_SERVER_NAME,
+        title: MCP_SERVER_TITLE,
+        version: MCP_SERVER_VERSION,
         icons: [
           {
             src: `${requestOrigin}/logo.png`,
@@ -474,19 +616,7 @@ export class McpProtocolController {
           },
         ],
       },
-      {
-        instructions: MCP_SERVER_INSTRUCTIONS,
-        cacheHints: {
-          "server/discover": {
-            ttlMs: 300000,
-            cacheScope: "public",
-          },
-          "tools/list": {
-            ttlMs: 300000,
-            cacheScope: "public",
-          },
-        },
-      },
+      serverOptions,
     );
 
     const toolDefinitions = toolRegistry.getToolDefinitions(enabledToolsets);

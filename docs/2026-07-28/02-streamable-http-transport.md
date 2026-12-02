@@ -1,4 +1,4 @@
-# 02 — Streamable HTTP Transport (`2026-07-28`)
+# 02 â€” Streamable HTTP Transport (`2026-07-28`)
 
 This document specifies the normative Streamable HTTP transport rules for MCP `2026-07-28` and how they map onto Cloudflare Workers, `@modelcontextprotocol/server`, and `agents/mcp/server`.
 
@@ -9,7 +9,7 @@ This document specifies the normative Streamable HTTP transport rules for MCP `2
 - The server **MUST** expose a **single canonical HTTP endpoint path** for MCP traffic: **`/mcp`**.
 - Only **`POST /mcp`** carries JSON-RPC requests and notifications.
 - **`GET /mcp` and `DELETE /mcp`**: **MUST** return **`405 Method Not Allowed`**. Standalone GET SSE streams and session-deletion DELETE requests were removed in `2026-07-28`.
-- **Legacy Path Aliases Forbidden**: Do **NOT** expose or rewrite `/sse`, `GET /sse`, or `POST /` as MCP endpoints. Keep non-MCP routes (`/healthz`, `/oauth/authorize`, `/telegram/webhook`, `/.well-known/*`, static logo assets) strictly separate in [`Router`](../src/presentation/router.ts).
+- **Legacy Path Aliases Forbidden**: Do **NOT** expose or rewrite `/sse`, `GET /sse`, or `POST /` as MCP endpoints. Keep non-MCP routes (`/healthz`, `/oauth/authorize`, `/telegram/webhook`, `/.well-known/*`, static logo assets) strictly separate in [`Router`](../../src/presentation/router.ts).
 
 ---
 
@@ -65,7 +65,7 @@ Servers **MAY** annotate specific tool input properties with `"x-mcp-header": "{
 
 **Schema Constraints on `x-mcp-header`** (violating any rule causes conforming clients to exclude the tool from `tools/list`):
 
-1. Value **MUST NOT** be empty and **MUST** match HTTP field-name token syntax (`1*tchar`, RFC 9110 §5.1) with zero control characters (`\r`, `\n`).
+1. Value **MUST NOT** be empty and **MUST** match HTTP field-name token syntax (`1*tchar`, RFC 9110 Â§5.1) with zero control characters (`\r`, `\n`).
 2. Value **MUST** be case-insensitively unique across all `x-mcp-header` annotations within the same tool's `inputSchema`.
 3. **Primitive Types Only**: Allowed ONLY on `string`, `integer` (within IEEE-754 safe integer bounds: `-(2^53 - 1)` to `2^53 - 1`), and `boolean`. **Forbidden** on `number`, `object`, or `array`.
 4. **Static Reachability Only**: Property **MUST** be reachable from schema root strictly through a chain of `properties` keys. **MUST NOT** pass through `items`, `oneOf`, `anyOf`, `allOf`, `not`, `if`/`then`/`else`, or `$ref`.
@@ -82,7 +82,7 @@ Servers **MAY** annotate specific tool input properties with `"x-mcp-header": "{
 ### 4.3 Value Encoding & Decoding (RFC 9110 + Base64 Sentinel)
 
 - **Stringification**: `string` -> raw string; `integer` -> decimal string (`42`, `-7`); `boolean` -> lowercase `"true"` / `"false"`.
-- **Plain ASCII**: Allowed only if all characters are visible ASCII (`0x21`–`0x7E`), space (`0x20`), or tab (`0x09`), with **no** leading/trailing whitespace and **not** matching the sentinel pattern.
+- **Plain ASCII**: Allowed only if all characters are visible ASCII (`0x21`â€“`0x7E`), space (`0x20`), or tab (`0x09`), with **no** leading/trailing whitespace and **not** matching the sentinel pattern.
 - **Base64 Sentinel Format**: Whenever a value contains non-ASCII characters, control characters (`\n`, `\r`), leading/trailing whitespace, or literally starts with `=?base64?` and ends with `?=`, it **MUST** be UTF-8 Base64-encoded as:
 
 ```text
@@ -95,7 +95,7 @@ Servers **MAY** annotate specific tool input properties with `"x-mcp-header": "{
 
 ### 4.4 Server Validation Errors
 
-- **Header Validation Failure**: Missing required standard header, missing required `Mcp-Param-*` header, invalid header characters, or header–body mismatch **MUST** return HTTP **`400 Bad Request`** with JSON-RPC error **`-32020` (`HeaderMismatch`)**:
+- **Header Validation Failure**: Missing required standard header, missing required `Mcp-Param-*` header, invalid header characters, or headerâ€“body mismatch **MUST** return HTTP **`400 Bad Request`** with JSON-RPC error **`-32020` (`HeaderMismatch`)**:
 
 ```json
 {
@@ -138,6 +138,6 @@ Servers **MAY** annotate specific tool input properties with `"x-mcp-header": "{
 
 When using `@modelcontextprotocol/server` (`^2.4.0`) or `agents/mcp/server` (`^0.34.1`):
 
-1. **Mandatory `legacy: "reject"`**: Always pass `legacy: "reject"` in `createMcpHandler(...)` options. Without it, `agents/mcp/server` defaults to `legacy: "stateless"`, silently accepting legacy `2025-*` / `initialize` traffic.
-2. **Fresh `McpServer` Per Request**: The factory callback passed to `createMcpHandler(() => createMcpServer(...), ...)` **MUST** construct a brand-new `McpServer` instance on every invocation. Reusing an `McpServer` across concurrent requests throws or corrupts request state.
+1. **Era-Scoped `supportedProtocolVersions`**: In dual-protocol deployments serving `2026-07-28` alongside `2025-11-25` (see [`docs/2025-11-25/`](../2025-11-25/README.md)), configure `legacy: "stateless"` ONLY when the `McpServer` factory isolates `supportedProtocolVersions` per `requestContext.era` (`["2026-07-28"]` for `modern`, `["2025-11-25"]` for `legacy`) and enforces upstream `Content-Type` (`415`) and JSON-RPC batch rejection (`400 -32600`). For pure `2026-07-28`-only servers, pass `legacy: "reject"`.
+2. **Fresh `McpServer` Per Request**: The factory callback passed to `createMcpHandler((ctx) => createMcpServer(ctx.era, ...), ...)` **MUST** construct a brand-new `McpServer` instance on every invocation. Reusing an `McpServer` across concurrent requests throws or corrupts request state.
 3. **Explicit Route & Host Guards**: Mount on `route: "/mcp"`, enforce `Host` and `Origin` checks before delegating to the handler, and pass `executionContext` so verified OAuth auth props propagate via `getMcpAuthContext()`.

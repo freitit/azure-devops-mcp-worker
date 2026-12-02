@@ -1637,7 +1637,7 @@ describe("HITL Orchestration, D1 Persistence Ownership, Constant-Time Crypto & T
       expect(((expiredPollPayload.result?.content as Array<{ text: string }>)[0] ?? { text: "" }).text).toContain('"status": "Expired"');
     });
 
-    it("Scenario 4: Defends against combined legacy protocol, untrusted Origin, DCR, forged webhook, and CSRF attack vectors", async () => {
+    it("Scenario 4: Defends against pre-2025-11-25 headers, batch scope bypass, untrusted Origin, DCR, forged webhook, and CSRF attack vectors", async () => {
       const { executionContext } = createMockExecutionContext();
       const authEnvironment = createAuthWorkerEnvironment({ OAUTH_ACCESS_SECRET: "hardened-secret-999" });
       const authServerEntrypoint = new AuthServerEntrypointClass(executionContext, authEnvironment);
@@ -1648,19 +1648,55 @@ describe("HITL Orchestration, D1 Persistence Ownership, Constant-Time Crypto & T
         accessSecret: "hardened-secret-999",
       });
 
-      // 1. Legacy initialize rejected (400, no Mcp-Session-Id)
+      // 1. Pre-2025-11-25 initialize counter-offers 2025-11-25 without Mcp-Session-Id, pre-2025-11-25 protocol header is rejected (400),
+      //    and JSON-RPC batch arrays attempting write scope bypass are blocked (400 -32600)
       const legacyInitializeResponse = await mcpServerWorker.fetch(
         createMcpPostRequest({
           accessToken: validToken.accessToken,
           omitMcpMethodHeader: true,
           omitProtocolVersionHeader: true,
-          rawBody: JSON.stringify({ jsonrpc: "2.0", id: "attack-1", method: "initialize", params: { protocolVersion: "2024-11-05" } }),
+          rawBody: JSON.stringify({
+            jsonrpc: "2.0",
+            id: "attack-1",
+            method: "initialize",
+            params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "OlderClient", version: "1.0.0" } },
+          }),
         }),
         mcpEnvironment,
         executionContext,
       );
-      expect(legacyInitializeResponse.status).toBe(400);
+      expect(legacyInitializeResponse.status).toBe(200);
       expect(legacyInitializeResponse.headers.get("mcp-session-id")).toBeNull();
+      expect((await parseMcpResponseBody(legacyInitializeResponse)).result?.protocolVersion).toBe("2025-11-25");
+
+      const olderHeaderRejectedResponse = await mcpServerWorker.fetch(
+        createMcpPostRequest({
+          accessToken: validToken.accessToken,
+          omitMcpMethodHeader: true,
+          omitProtocolVersionHeader: true,
+          extraHeaders: { "MCP-Protocol-Version": "2024-11-05" },
+          rawBody: JSON.stringify({ jsonrpc: "2.0", id: "attack-1b", method: "tools/list" }),
+        }),
+        mcpEnvironment,
+        executionContext,
+      );
+      expect(olderHeaderRejectedResponse.status).toBe(400);
+
+      const batchScopeBypassResponse = await mcpServerWorker.fetch(
+        createMcpPostRequest({
+          accessToken: validToken.accessToken,
+          omitMcpMethodHeader: true,
+          omitProtocolVersionHeader: true,
+          extraHeaders: { "MCP-Protocol-Version": "2025-11-25" },
+          rawBody: JSON.stringify([
+            { jsonrpc: "2.0", id: "attack-batch-1", method: "tools/call", params: { name: "wit_work_item_write", arguments: { action: "create", project: "ExampleProject", title: "Bypass" } } },
+          ]),
+        }),
+        mcpEnvironment,
+        executionContext,
+      );
+      expect(batchScopeBypassResponse.status).toBe(400);
+      expect((await parseMcpResponseBody(batchScopeBypassResponse)).error?.code).toBe(-32600);
 
       // 2. GET /mcp rejected (405)
       const getMcpResponse = await mcpServerWorker.fetch(
