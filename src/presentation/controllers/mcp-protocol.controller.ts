@@ -1,8 +1,14 @@
-import { isJsonContentType, McpServer, originValidationResponse, type AuthInfo, type McpRequestContext } from "@modelcontextprotocol/server";
+import { isJsonContentType, McpServer, originValidationResponse, ProtocolError, ProtocolErrorCode, type AuthInfo, type McpRequestContext } from "@modelcontextprotocol/server";
+import { SkillsExtension, type SkillSource } from "@modelcontextprotocol/server/ext/skills";
 import { createMcpHandler, getMcpAuthContext } from "agents/mcp/server";
+import { z } from "zod";
+import type { SkillManagementService } from "../../application/services/skill-management.service";
 import type { ToolDispatcherService } from "../../application/services/tool-dispatcher.service";
 import type { ToolRegistryService } from "../../application/services/tool-registry.service";
+import { SKILL_ENTRY_FILE_NAME } from "../../domain/constants/skill.constants";
 import type { AuthenticatedUserProps, McpWorkerEnvironment } from "../../domain/models/environment.model";
+import type { SkillSummaryRecord } from "../../domain/models/skill.model";
+import { buildSkillResourceUri } from "../../domain/services/skill-frontmatter.service";
 import { convertInputSchemaToZodObject } from "../adapters/json-schema-to-zod.adapter";
 import {
   ALLOWED_MCP_CORS_HEADERS,
@@ -22,6 +28,7 @@ import {
   MCP_SERVER_NAME,
   MCP_SERVER_TITLE,
   MCP_SERVER_VERSION,
+  MCP_SKILL_CACHE_HINT_TTL_MILLISECONDS,
   McpProtocolVersion,
 } from "../constants/mcp-protocol.constants";
 
@@ -186,6 +193,7 @@ export class McpProtocolController {
    * @param toolRegistry Application service providing active MCP tool definitions.
    * @param enabledToolsets Comma-separated list of enabled toolsets.
    * @param dispatchContext Optional per-request auth context, pre-parsed JSON body, auth info, and execution context.
+   * @param skillManagementService Optional application service exposing dynamic D1-backed skills, resources, and prompts.
    * @returns Promise resolving to the MCP protocol HTTP Response.
    */
   public async handleMcpRequest(
@@ -195,6 +203,7 @@ export class McpProtocolController {
     toolRegistry: ToolRegistryService,
     enabledToolsets: string,
     dispatchContext?: McpRequestDispatchContext,
+    skillManagementService?: SkillManagementService,
   ): Promise<Response> {
     const requestUrl = new URL(request.url);
     const allowedHostnames = this.resolveAllowedAllowedHostnamesIfPresent(requestUrl, environment);
@@ -222,9 +231,13 @@ export class McpProtocolController {
       }
     }
 
+    // Preload lightweight enabled skill metadata once per request (no file text bodies) for deterministic capabilities and discovery.
+    const enabledSkills = skillManagementService ? await skillManagementService.listEnabledSkills() : [];
+
     // Construct a dual-protocol stateless handler selecting era-scoped supportedProtocolVersions per request.
     const statelessHandler = createMcpHandler(
-      (requestContext: McpRequestContext) => this.createMcpServer(requestContext.era, requestUrl.origin, toolDispatcher, toolRegistry, enabledToolsets, dispatchContext),
+      (requestContext: McpRequestContext) =>
+        this.createMcpServer(requestContext.era, requestUrl.origin, toolDispatcher, toolRegistry, enabledToolsets, dispatchContext, skillManagementService, enabledSkills),
       {
         route: CANONICAL_MCP_ROUTE_PATH,
         legacy: "stateless",
@@ -559,13 +572,16 @@ export class McpProtocolController {
 
   /**
    * @description Instantiates a fresh stateless `McpServer` tailored to the classified protocol era (`modern` `2026-07-28`
-   * or `legacy` `2025-11-25`) and populated with server metadata, icons, usage instructions, and all active domain tools.
+   * or `legacy` `2025-11-25`) and populated with server metadata, icons, usage instructions, active domain tools,
+   * SEP-2640 Skills (`io.modelcontextprotocol/skills`), `skill://` resources, and skill-backed MCP prompts.
    * @param protocolEra Protocol era classified for this request by `createMcpHandler`.
    * @param requestOrigin Origin URL of the incoming request used to build absolute server icon URLs.
    * @param toolDispatcher Application service executing tool calls.
    * @param toolRegistry Application service providing active MCP tool definitions.
    * @param enabledToolsets Comma-separated list of enabled toolsets.
    * @param dispatchContext Optional per-request auth context and authInfo used for fail-closed caller identity resolution.
+   * @param skillManagementService Optional application service managing dynamic skills in D1.
+   * @param enabledSkills Preloaded lightweight metadata for active skills.
    * @returns Configured `McpServer` instance ready to serve a single request exchange.
    */
   private createMcpServer(
@@ -575,6 +591,8 @@ export class McpProtocolController {
     toolRegistry: ToolRegistryService,
     enabledToolsets: string,
     dispatchContext?: McpRequestDispatchContext,
+    skillManagementService?: SkillManagementService,
+    enabledSkills: readonly SkillSummaryRecord[] = [],
   ): McpServer {
     // Isolate supportedProtocolVersions by era so `modern` serves strictly `2026-07-28` and `legacy` serves strictly `2025-11-25`.
     const serverOptions =
@@ -582,6 +600,10 @@ export class McpProtocolController {
         ? {
             supportedProtocolVersions: [McpProtocolVersion.Modern20260728],
             instructions: MCP_SERVER_INSTRUCTIONS,
+            capabilities: {
+              prompts: { listChanged: false },
+              resources: { listChanged: false },
+            },
             cacheHints: {
               "server/discover": {
                 ttlMs: MCP_CACHE_HINT_TTL_MILLISECONDS,
@@ -591,11 +613,27 @@ export class McpProtocolController {
                 ttlMs: MCP_CACHE_HINT_TTL_MILLISECONDS,
                 cacheScope: MCP_CACHE_SCOPE_PUBLIC,
               },
+              "resources/list": {
+                ttlMs: MCP_SKILL_CACHE_HINT_TTL_MILLISECONDS,
+                cacheScope: MCP_CACHE_SCOPE_PUBLIC,
+              },
+              "resources/read": {
+                ttlMs: MCP_SKILL_CACHE_HINT_TTL_MILLISECONDS,
+                cacheScope: MCP_CACHE_SCOPE_PUBLIC,
+              },
+              "prompts/list": {
+                ttlMs: MCP_SKILL_CACHE_HINT_TTL_MILLISECONDS,
+                cacheScope: MCP_CACHE_SCOPE_PUBLIC,
+              },
             },
           }
         : {
             supportedProtocolVersions: [McpProtocolVersion.Legacy20251125],
             instructions: MCP_SERVER_INSTRUCTIONS,
+            capabilities: {
+              prompts: { listChanged: false },
+              resources: { listChanged: false },
+            },
           };
 
     const mcpServer = new McpServer(
@@ -671,6 +709,93 @@ export class McpProtocolController {
       );
     }
 
+    this.attachDynamicSkillsAndPrompts(mcpServer, skillManagementService, enabledSkills);
+
     return mcpServer;
+  }
+
+  /**
+   * @description Attaches the official SEP-2640 `SkillsExtension` (`io.modelcontextprotocol/skills`) backed by
+   * preloaded D1 skill metadata and lazy file reads, and registers MCP Prompts for enabled skills with `promptName`.
+   * @param mcpServer Target `McpServer` instance being constructed for the request.
+   * @param skillManagementService Optional dynamic skills application service.
+   * @param enabledSkills Preloaded lightweight metadata for active skills.
+   */
+  private attachDynamicSkillsAndPrompts(mcpServer: McpServer, skillManagementService: SkillManagementService | undefined, enabledSkills: readonly SkillSummaryRecord[]): void {
+    const skillSource: SkillSource = {
+      list: async ({ cursor }) => {
+        if (!skillManagementService) {
+          return { skills: [] };
+        }
+        try {
+          return skillManagementService.paginateEnabledSkills(enabledSkills, cursor);
+        } catch (error: unknown) {
+          throw new ProtocolError(ProtocolErrorCode.InvalidParams, error instanceof Error ? error.message : String(error));
+        }
+      },
+      get: async (uri) => (skillManagementService ? skillManagementService.findEnabledSkillByUri(enabledSkills, uri) : undefined),
+      read: async (uri) => (skillManagementService ? skillManagementService.readEnabledResource(uri) : undefined),
+      listResources: async () =>
+        enabledSkills.flatMap((skillSummary) =>
+          skillSummary.files.map((fileMetadata) => ({
+            uri: buildSkillResourceUri(skillSummary.slug, fileMetadata.relativePath),
+            name: `${skillSummary.slug}/${fileMetadata.relativePath}`,
+            title: fileMetadata.relativePath === SKILL_ENTRY_FILE_NAME ? skillSummary.name : `${skillSummary.name} (${fileMetadata.relativePath})`,
+            description: fileMetadata.relativePath === SKILL_ENTRY_FILE_NAME ? skillSummary.description : `Supporting resource for ${skillSummary.name}`,
+            mimeType: fileMetadata.mimeType,
+          })),
+        ),
+    };
+
+    const skillsExtension = new SkillsExtension({
+      source: skillSource,
+      strict: true,
+      cacheHint: {
+        ttlMs: MCP_SKILL_CACHE_HINT_TTL_MILLISECONDS,
+        cacheScope: MCP_CACHE_SCOPE_PUBLIC,
+      },
+    });
+    skillsExtension.attach(mcpServer);
+
+    if (!skillManagementService) {
+      return;
+    }
+
+    for (const skillSummary of enabledSkills) {
+      if (!skillSummary.promptName) {
+        continue;
+      }
+
+      if (skillSummary.promptArguments.length === 0) {
+        mcpServer.registerPrompt(
+          skillSummary.promptName,
+          {
+            title: skillSummary.promptTitle ?? skillSummary.name,
+            description: skillSummary.promptDescription ?? skillSummary.description,
+          },
+          async () => skillManagementService.renderEnabledSkillPrompt(skillSummary, {}),
+        );
+        continue;
+      }
+
+      const argumentShape: Record<string, z.ZodType> = {};
+      for (const promptArgument of skillSummary.promptArguments) {
+        let fieldSchema: z.ZodType = z.string();
+        if (promptArgument.description) {
+          fieldSchema = fieldSchema.describe(promptArgument.description);
+        }
+        argumentShape[promptArgument.name] = promptArgument.required ? fieldSchema : fieldSchema.optional();
+      }
+
+      mcpServer.registerPrompt(
+        skillSummary.promptName,
+        {
+          title: skillSummary.promptTitle ?? skillSummary.name,
+          description: skillSummary.promptDescription ?? skillSummary.description,
+          argsSchema: argumentShape,
+        },
+        async (promptArguments) => skillManagementService.renderEnabledSkillPrompt(skillSummary, promptArguments as Record<string, unknown>),
+      );
+    }
   }
 }

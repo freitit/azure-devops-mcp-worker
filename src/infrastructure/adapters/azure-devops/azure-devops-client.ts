@@ -1,4 +1,7 @@
+import { AZURE_DEVOPS_PULL_REQUEST_API_VERSIONS, AzureDevOpsFileChangeType, PULL_REQUEST_DIFF_LIMITS, PULL_REQUEST_DIFF_MESSAGES } from "../../../domain/constants/pull-request-diff.constants";
 import type { IAzureDevOpsClient } from "../../../domain/contracts/azure-devops-client.contract";
+import type { AzureDevOpsFileDiffEntry, FormattedPullRequestFileChange, PullRequestChangesPayload, PullRequestChangesRequestOptions } from "../../../domain/models/pull-request-diff.model";
+import { formatFileDiffFromBlocks } from "../../../domain/services/pull-request-diff.service";
 import { buildJsonPatch } from "./json-patch.builder";
 
 /**
@@ -37,6 +40,16 @@ interface AzureDevOpsRepositoryRef {
 }
 
 /**
+ * @description Git commit reference containing a commit SHA-1 identifier.
+ */
+interface AzureDevOpsCommitRef {
+  /**
+   * @description Git commit SHA-1 identifier.
+   */
+  commitId?: string;
+}
+
+/**
  * @description Internal structure for pull request detail response augmentation.
  */
 interface AzureDevOpsPullRequestDetail extends Record<string, unknown> {
@@ -44,6 +57,16 @@ interface AzureDevOpsPullRequestDetail extends Record<string, unknown> {
    * @description Repository reference containing project and repository details.
    */
   repository?: AzureDevOpsRepositoryRef;
+
+  /**
+   * @description Latest merge source commit reference from the pull request source branch.
+   */
+  lastMergeSourceCommit?: AzureDevOpsCommitRef;
+
+  /**
+   * @description Latest merge target commit reference from the pull request target branch.
+   */
+  lastMergeTargetCommit?: AzureDevOpsCommitRef;
 
   /**
    * @description Associated work item references linked to the pull request.
@@ -74,6 +97,21 @@ interface AzureDevOpsIterationItem {
    * @description Sequential numeric iteration identifier.
    */
   id: number;
+
+  /**
+   * @description Source branch commit reference for this iteration.
+   */
+  sourceRefCommit?: AzureDevOpsCommitRef;
+
+  /**
+   * @description Target branch commit reference for this iteration.
+   */
+  targetRefCommit?: AzureDevOpsCommitRef;
+
+  /**
+   * @description Merge-base common ancestor commit reference for this iteration.
+   */
+  commonRefCommit?: AzureDevOpsCommitRef;
 }
 
 /**
@@ -87,13 +125,58 @@ interface AzureDevOpsIterationList {
 }
 
 /**
+ * @description Git item metadata embedded inside a pull request iteration change entry.
+ */
+interface AzureDevOpsChangeItemDescriptor {
+  /**
+   * @description Git object SHA-1 identifier of the item.
+   */
+  objectId?: string;
+
+  /**
+   * @description Original Git object SHA-1 identifier before edit or rename.
+   */
+  originalObjectId?: string;
+
+  /**
+   * @description Repository path of the item.
+   */
+  path?: string;
+
+  /**
+   * @description Indicates whether the changed item is a directory rather than a file.
+   */
+  isFolder?: boolean;
+}
+
+/**
+ * @description Single change entry returned by Azure DevOps pull request iteration changes endpoint.
+ */
+interface AzureDevOpsIterationChangeEntry {
+  /**
+   * @description Change type string (for example `'add'`, `'edit'`, `'delete'`, `'rename'`).
+   */
+  changeType?: string;
+
+  /**
+   * @description Modified item metadata descriptor.
+   */
+  item?: AzureDevOpsChangeItemDescriptor;
+
+  /**
+   * @description Original repository path prior to rename or move.
+   */
+  sourceServerItem?: string;
+}
+
+/**
  * @description Structure representing file changes in a pull request iteration.
  */
 interface AzureDevOpsIterationChanges {
   /**
    * @description List of changed file entries.
    */
-  changeEntries?: unknown[];
+  changeEntries?: AzureDevOpsIterationChangeEntry[];
 
   /**
    * @description Total count of changed files.
@@ -109,6 +192,31 @@ interface AzureDevOpsIterationChanges {
    * @description Pagination top limit for the next page of changes.
    */
   nextTop?: number;
+}
+
+/**
+ * @description Normalized response wrapper returned by Azure DevOps `filediffs` endpoint.
+ */
+interface AzureDevOpsFileDiffsApiResponse {
+  /**
+   * @description Array of file diff entries when wrapped under `value`.
+   */
+  value?: AzureDevOpsFileDiffEntry[];
+}
+
+/**
+ * @description File diff request parameter entry posted to Azure DevOps `filediffs` API.
+ */
+interface AzureDevOpsFileDiffParameter {
+  /**
+   * @description Current repository path of the file.
+   */
+  path: string;
+
+  /**
+   * @description Original repository path of the file (matches `path` unless renamed).
+   */
+  originalPath: string;
 }
 
 /**
@@ -285,6 +393,276 @@ export class AzureDevOpsClient implements IAzureDevOpsClient {
     }
 
     return pullRequest;
+  }
+
+  /**
+   * @description Resolves the Azure DevOps REST API path for fetching a single pull request given optional project/repository scopes.
+   * @param project Optional project identifier or name.
+   * @param repositoryId Optional repository identifier or name.
+   * @param pullRequestId Numerical pull request identifier.
+   * @returns Relative Azure DevOps Git API path.
+   */
+  private buildPullRequestDetailPath(project: string | undefined, repositoryId: string | undefined, pullRequestId: number): string {
+    if (project && repositoryId) {
+      return `${encodeURIComponent(project)}/_apis/git/repositories/${encodeURIComponent(repositoryId)}/pullRequests/${pullRequestId}?api-version=${AZURE_DEVOPS_PULL_REQUEST_API_VERSIONS.STABLE_GIT_API_VERSION}`;
+    }
+    if (project) {
+      return `${encodeURIComponent(project)}/_apis/git/pullrequests/${pullRequestId}?api-version=${AZURE_DEVOPS_PULL_REQUEST_API_VERSIONS.STABLE_GIT_API_VERSION}`;
+    }
+    return `_apis/git/pullrequests/${pullRequestId}?api-version=${AZURE_DEVOPS_PULL_REQUEST_API_VERSIONS.STABLE_GIT_API_VERSION}`;
+  }
+
+  /**
+   * @description Calls Azure DevOps server-side `filediffs` API using preview version first and falling back to stable `7.1`
+   * when needed, returning `null` if the endpoint is unavailable so callers can gracefully degrade to metadata.
+   * @param project Resolved project identifier or name.
+   * @param repositoryId Resolved repository identifier or name.
+   * @param baseVersionCommit Base commit SHA-1 identifier.
+   * @param targetVersionCommit Target commit SHA-1 identifier.
+   * @param fileDiffParameters File path pairs to diff server-side.
+   * @returns Promise resolving to array of `AzureDevOpsFileDiffEntry`, or `null` if `filediffs` is unsupported or fails.
+   */
+  private async fetchFileDiffsWithFallback(
+    project: string,
+    repositoryId: string,
+    baseVersionCommit: string,
+    targetVersionCommit: string,
+    fileDiffParameters: readonly AzureDevOpsFileDiffParameter[],
+  ): Promise<AzureDevOpsFileDiffEntry[] | null> {
+    if (fileDiffParameters.length === 0) {
+      return [];
+    }
+
+    const requestBody = JSON.stringify({
+      baseVersionCommit,
+      targetVersionCommit,
+      fileDiffParams: fileDiffParameters,
+    });
+
+    const apiVersionsToTry = [AZURE_DEVOPS_PULL_REQUEST_API_VERSIONS.FILE_DIFFS_PREVIEW_API_VERSION, AZURE_DEVOPS_PULL_REQUEST_API_VERSIONS.STABLE_GIT_API_VERSION];
+
+    for (const apiVersion of apiVersionsToTry) {
+      const endpointPath = `${encodeURIComponent(project)}/_apis/git/repositories/${encodeURIComponent(repositoryId)}/filediffs?api-version=${apiVersion}`;
+      const response = await this.fetchApi(endpointPath, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: requestBody,
+      });
+
+      if (response.ok) {
+        const parsedPayload = (await response.json()) as AzureDevOpsFileDiffEntry[] | AzureDevOpsFileDiffsApiResponse;
+        if (Array.isArray(parsedPayload)) {
+          return parsedPayload;
+        }
+        return Array.isArray(parsedPayload.value) ? parsedPayload.value : [];
+      }
+
+      // Only retry with the fallback api-version on 400/404; other error statuses fall back gracefully to metadata.
+      if (response.status !== 400 && response.status !== 404) {
+        return null;
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * @description Retrieves pull request iteration file changes along with optional server-computed diff blocks
+   * and bounded unified diff line content for 100% remote code review without cloning the repository.
+   * @param options Request options specifying pull request, iteration, pagination, and diff inclusion flags.
+   * @returns Promise resolving to structured pull request changes payload, or null if pull request or iteration is not found.
+   */
+  public async getPullRequestChanges(options: PullRequestChangesRequestOptions): Promise<PullRequestChangesPayload | null> {
+    const pullRequestDetailPath = this.buildPullRequestDetailPath(options.project, options.repositoryId, options.pullRequestId);
+    const pullRequestResponse = await this.fetchApi(pullRequestDetailPath);
+    if (!pullRequestResponse.ok) {
+      return null;
+    }
+
+    const pullRequest = (await pullRequestResponse.json()) as AzureDevOpsPullRequestDetail;
+    const resolvedRepository = options.repositoryId || pullRequest.repository?.name || pullRequest.repository?.id;
+    const resolvedProject = options.project || pullRequest.repository?.project?.name || pullRequest.repository?.project?.id;
+    if (!resolvedRepository || !resolvedProject) {
+      return null;
+    }
+
+    const iterationsPath = `${encodeURIComponent(resolvedProject)}/_apis/git/repositories/${encodeURIComponent(resolvedRepository)}/pullRequests/${options.pullRequestId}/iterations?api-version=${AZURE_DEVOPS_PULL_REQUEST_API_VERSIONS.STABLE_GIT_API_VERSION}`;
+    const iterationsResponse = await this.fetchApi(iterationsPath);
+    if (!iterationsResponse.ok) {
+      return null;
+    }
+
+    const iterationListPayload = (await iterationsResponse.json()) as AzureDevOpsIterationList;
+    const iterations = iterationListPayload.value || [];
+    if (iterations.length === 0) {
+      return null;
+    }
+
+    const selectedIteration = options.iterationId !== undefined ? iterations.find((iterationItem) => iterationItem.id === options.iterationId) : iterations[iterations.length - 1];
+    if (!selectedIteration) {
+      return null;
+    }
+
+    const comparisonIteration = options.compareTo !== undefined ? iterations.find((iterationItem) => iterationItem.id === options.compareTo) : undefined;
+    const targetCommitId = selectedIteration.sourceRefCommit?.commitId || pullRequest.lastMergeSourceCommit?.commitId;
+    const baseCommitId =
+      comparisonIteration?.sourceRefCommit?.commitId || selectedIteration.commonRefCommit?.commitId || selectedIteration.targetRefCommit?.commitId || pullRequest.lastMergeTargetCommit?.commitId;
+
+    const requestedTop = options.top ?? PULL_REQUEST_DIFF_LIMITS.DEFAULT_TOP;
+    const requestedSkip = options.skip ?? 0;
+    let changesPath = `${encodeURIComponent(resolvedProject)}/_apis/git/repositories/${encodeURIComponent(resolvedRepository)}/pullRequests/${options.pullRequestId}/iterations/${selectedIteration.id}/changes?api-version=${AZURE_DEVOPS_PULL_REQUEST_API_VERSIONS.STABLE_GIT_API_VERSION}&$top=${requestedTop}&$skip=${requestedSkip}`;
+    if (options.compareTo !== undefined) {
+      changesPath += `&$compareTo=${options.compareTo}`;
+    }
+
+    const changesResponse = await this.fetchApi(changesPath);
+    if (!changesResponse.ok) {
+      return null;
+    }
+
+    const changesPayload = (await changesResponse.json()) as AzureDevOpsIterationChanges;
+    const rawChangeEntries = changesPayload.changeEntries || [];
+    const fileEntries = rawChangeEntries.filter((entry) => !entry.item?.isFolder && Boolean(entry.item?.path || entry.sourceServerItem));
+    const totalChangeCount = changesPayload.count ?? fileEntries.length;
+
+    if (!options.includeDiffs) {
+      const metadataOnlyChanges: FormattedPullRequestFileChange[] = fileEntries.map((entry) => ({
+        path: entry.item?.path || entry.sourceServerItem || "",
+        ...(entry.sourceServerItem && entry.sourceServerItem !== entry.item?.path ? { originalPath: entry.sourceServerItem } : {}),
+        changeType: entry.changeType || AzureDevOpsFileChangeType.Edit,
+        ...(entry.item?.objectId ? { objectId: entry.item.objectId } : {}),
+        ...(entry.item?.originalObjectId ? { originalObjectId: entry.item.originalObjectId } : {}),
+      }));
+
+      return {
+        pullRequestId: options.pullRequestId,
+        project: resolvedProject,
+        repositoryId: resolvedRepository,
+        iterationId: selectedIteration.id,
+        ...(options.compareTo !== undefined ? { compareTo: options.compareTo } : {}),
+        ...(baseCommitId ? { baseCommitId } : {}),
+        ...(targetCommitId ? { targetCommitId } : {}),
+        totalChangeCount,
+        diffFilesProcessed: 0,
+        diffTruncated: false,
+        remainingFilesCount: 0,
+        ...(changesPayload.nextSkip !== undefined ? { nextSkip: changesPayload.nextSkip } : {}),
+        ...(changesPayload.nextTop !== undefined ? { nextTop: changesPayload.nextTop } : {}),
+        changes: metadataOnlyChanges,
+      };
+    }
+
+    const warnings: string[] = [];
+    const diffEligibleEntries = fileEntries.slice(0, PULL_REQUEST_DIFF_LIMITS.MAX_DIFF_FILES_PER_REQUEST);
+    const omittedEntries = fileEntries.slice(PULL_REQUEST_DIFF_LIMITS.MAX_DIFF_FILES_PER_REQUEST);
+    const diffTruncated = omittedEntries.length > 0;
+    if (diffTruncated) {
+      warnings.push(PULL_REQUEST_DIFF_MESSAGES.FILES_PER_REQUEST_CAPPED);
+    }
+
+    // Request server-side lineDiffBlocks only for edit/rename entries when both base and target commit IDs are available.
+    const editOrRenameEntries = diffEligibleEntries.filter((entry) => {
+      const normalizedType = (entry.changeType || "").trim().toLowerCase();
+      return normalizedType === AzureDevOpsFileChangeType.Edit || normalizedType === AzureDevOpsFileChangeType.Rename;
+    });
+
+    const diffBlocksByPath = new Map<string, AzureDevOpsFileDiffEntry>();
+    if (baseCommitId && targetCommitId && editOrRenameEntries.length > 0) {
+      const fileDiffParameters: AzureDevOpsFileDiffParameter[] = editOrRenameEntries.map((entry) => {
+        const currentPath = entry.item?.path || entry.sourceServerItem || "";
+        return {
+          path: currentPath,
+          originalPath: entry.sourceServerItem || currentPath,
+        };
+      });
+
+      const serverDiffEntries = await this.fetchFileDiffsWithFallback(resolvedProject, resolvedRepository, baseCommitId, targetCommitId, fileDiffParameters);
+      if (serverDiffEntries === null) {
+        warnings.push(PULL_REQUEST_DIFF_MESSAGES.FILE_DIFFS_UNAVAILABLE_FALLBACK);
+      } else {
+        for (const diffEntry of serverDiffEntries) {
+          if (diffEntry.path) {
+            diffBlocksByPath.set(diffEntry.path, diffEntry);
+          }
+        }
+      }
+    }
+
+    const formattedDiffChanges = await Promise.all(
+      diffEligibleEntries.map(async (entry): Promise<FormattedPullRequestFileChange> => {
+        const currentPath = entry.item?.path || entry.sourceServerItem || "";
+        const originalPath = entry.sourceServerItem || currentPath;
+        const changeType = entry.changeType || AzureDevOpsFileChangeType.Edit;
+        const normalizedType = changeType.trim().toLowerCase();
+        const fileDiffEntry = diffBlocksByPath.get(currentPath);
+        const lineDiffBlocks = fileDiffEntry?.lineDiffBlocks;
+
+        let originalContent: string | null = null;
+        let modifiedContent: string | null = null;
+
+        if (options.includeLineContent) {
+          if (normalizedType === AzureDevOpsFileChangeType.Add && targetCommitId) {
+            modifiedContent = await this.getFileContent(resolvedProject, resolvedRepository, currentPath, targetCommitId, "Commit");
+          } else if (normalizedType === AzureDevOpsFileChangeType.Delete && baseCommitId) {
+            originalContent = await this.getFileContent(resolvedProject, resolvedRepository, originalPath, baseCommitId, "Commit");
+          } else if (
+            (normalizedType === AzureDevOpsFileChangeType.Edit || normalizedType === AzureDevOpsFileChangeType.Rename) &&
+            baseCommitId &&
+            targetCommitId &&
+            lineDiffBlocks &&
+            lineDiffBlocks.length > 0
+          ) {
+            [originalContent, modifiedContent] = await Promise.all([
+              this.getFileContent(resolvedProject, resolvedRepository, originalPath, baseCommitId, "Commit"),
+              this.getFileContent(resolvedProject, resolvedRepository, currentPath, targetCommitId, "Commit"),
+            ]);
+          }
+        }
+
+        const formattedChange = formatFileDiffFromBlocks({
+          filePath: currentPath,
+          originalPath: entry.sourceServerItem,
+          changeType,
+          originalContent,
+          modifiedContent,
+          lineDiffBlocks,
+        });
+
+        return {
+          ...formattedChange,
+          ...(entry.item?.objectId ? { objectId: entry.item.objectId } : {}),
+          ...(entry.item?.originalObjectId ? { originalObjectId: entry.item.originalObjectId } : {}),
+        };
+      }),
+    );
+
+    const omittedMetadataChanges: FormattedPullRequestFileChange[] = omittedEntries.map((entry) => ({
+      path: entry.item?.path || entry.sourceServerItem || "",
+      ...(entry.sourceServerItem && entry.sourceServerItem !== entry.item?.path ? { originalPath: entry.sourceServerItem } : {}),
+      changeType: entry.changeType || AzureDevOpsFileChangeType.Edit,
+      ...(entry.item?.objectId ? { objectId: entry.item.objectId } : {}),
+      ...(entry.item?.originalObjectId ? { originalObjectId: entry.item.originalObjectId } : {}),
+      truncated: true,
+      truncationReason: PULL_REQUEST_DIFF_MESSAGES.FILES_PER_REQUEST_CAPPED,
+    }));
+
+    return {
+      pullRequestId: options.pullRequestId,
+      project: resolvedProject,
+      repositoryId: resolvedRepository,
+      iterationId: selectedIteration.id,
+      ...(options.compareTo !== undefined ? { compareTo: options.compareTo } : {}),
+      ...(baseCommitId ? { baseCommitId } : {}),
+      ...(targetCommitId ? { targetCommitId } : {}),
+      totalChangeCount,
+      diffFilesProcessed: diffEligibleEntries.length,
+      diffTruncated,
+      remainingFilesCount: omittedEntries.length,
+      ...(changesPayload.nextSkip !== undefined ? { nextSkip: changesPayload.nextSkip } : {}),
+      ...(changesPayload.nextTop !== undefined ? { nextTop: changesPayload.nextTop } : {}),
+      changes: [...formattedDiffChanges, ...omittedMetadataChanges],
+      ...(warnings.length > 0 ? { warnings } : {}),
+    };
   }
 
   /**

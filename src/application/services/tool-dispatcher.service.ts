@@ -54,6 +54,35 @@ export class ToolDispatcherService {
           return createTextResult(JSON.stringify(pullRequests || [], null, 2), "pull requests");
         }
 
+        if (action === "get_changes") {
+          if (!pullRequestId) {
+            return createErrorResult("pullRequestId is required for get_changes action");
+          }
+
+          const iterationId = typeof toolArguments.iterationId === "number" ? toolArguments.iterationId : undefined;
+          const compareTo = typeof toolArguments.compareTo === "number" ? toolArguments.compareTo : undefined;
+          const includeDiffs = toolArguments.includeDiffs === undefined ? true : Boolean(toolArguments.includeDiffs);
+          const includeLineContent = toolArguments.includeLineContent === undefined ? true : Boolean(toolArguments.includeLineContent);
+
+          const pullRequestChanges = await this.azureDevOpsClient.getPullRequestChanges({
+            project,
+            repositoryId,
+            pullRequestId,
+            iterationId,
+            compareTo,
+            includeDiffs,
+            includeLineContent,
+            top,
+            skip,
+          });
+
+          if (!pullRequestChanges) {
+            return createErrorResult(`Pull Request #${pullRequestId} or its iteration changes were not found.`);
+          }
+
+          return createTextResult(JSON.stringify(pullRequestChanges, null, 2), "pull request changes");
+        }
+
         return createErrorResult(`Unsupported action: ${action}`);
       }
 

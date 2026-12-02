@@ -1,14 +1,17 @@
+import type { SkillManagementService } from "../application/services/skill-management.service";
 import type { ToolDispatcherService } from "../application/services/tool-dispatcher.service";
 import type { ToolRegistryService } from "../application/services/tool-registry.service";
 import type { McpWorkerEnvironment } from "../domain/models/environment.model";
 import { CANONICAL_MCP_ROUTE_PATH } from "./constants/mcp-protocol.constants";
 import type { HealthController } from "./controllers/health.controller";
 import type { McpProtocolController, McpRequestDispatchContext } from "./controllers/mcp-protocol.controller";
+import type { SkillAdminController } from "./controllers/skill-admin.controller";
 import type { TelegramWebhookController } from "./controllers/telegram-webhook.controller";
 
 /**
  * @description Central presentation layer router coordinating public MCP Worker endpoints
- * (health check, branding assets, landing page, Telegram webhook) and OAuth-protected dual-protocol MCP
+ * (health check, branding assets, landing page, Telegram webhook), Cloudflare Access-protected
+ * Skills Admin endpoints (`/admin/*`, `/api/admin/*`), and OAuth-protected dual-protocol MCP
  * (`2026-07-28` and `2025-11-25`) endpoints.
  */
 export class Router {
@@ -19,6 +22,8 @@ export class Router {
    * @param mcpProtocolController Controller for dual-protocol stateless MCP (`2026-07-28` and `2025-11-25`) handling at `/mcp`.
    * @param toolDispatcher Service executing MCP tool calls.
    * @param toolRegistry Service providing MCP tool definitions catalog.
+   * @param skillManagementService Optional application service exposing dynamic D1-backed skills, resources, and prompts.
+   * @param skillAdminController Optional controller serving the Skills Admin Console and CRUD API.
    */
   public constructor(
     private readonly healthController: HealthController,
@@ -26,6 +31,8 @@ export class Router {
     private readonly mcpProtocolController: McpProtocolController,
     private readonly toolDispatcher: ToolDispatcherService,
     private readonly toolRegistry: ToolRegistryService,
+    private readonly skillManagementService?: SkillManagementService,
+    private readonly skillAdminController?: SkillAdminController,
   ) {}
 
   /**
@@ -77,6 +84,20 @@ export class Router {
   }
 
   /**
+   * @description Dispatches Cloudflare Access-protected Skills Admin UI and CRUD API routes (`/admin/*`, `/api/admin/*`).
+   * @param request Incoming HTTP request.
+   * @param environment MCP Worker environment bindings.
+   * @returns Promise resolving to the admin HTTP Response.
+   */
+  public async routeAdmin(request: Request, environment: McpWorkerEnvironment): Promise<Response> {
+    if (!this.skillAdminController) {
+      return new Response("Not Found", { status: 404 });
+    }
+
+    return this.skillAdminController.handleRequest(request, environment);
+  }
+
+  /**
    * @description Dispatches OAuth-authenticated dual-protocol MCP (`2026-07-28` and `2025-11-25`) requests at `/mcp`
    * after bearer token validation and step-up scope checks have succeeded.
    * @param request Incoming authenticated HTTP request targeting `/mcp`.
@@ -89,7 +110,7 @@ export class Router {
 
     if (requestUrl.pathname === CANONICAL_MCP_ROUTE_PATH) {
       const enabledToolsets = environment.MCP_ENABLED_TOOLSETS ?? "repos,wit,core,pipelines";
-      return this.mcpProtocolController.handleMcpRequest(request, environment, this.toolDispatcher, this.toolRegistry, enabledToolsets, dispatchContext);
+      return this.mcpProtocolController.handleMcpRequest(request, environment, this.toolDispatcher, this.toolRegistry, enabledToolsets, dispatchContext, this.skillManagementService);
     }
 
     return new Response("Not Found", { status: 404 });
