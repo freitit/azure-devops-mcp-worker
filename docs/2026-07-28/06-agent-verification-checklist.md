@@ -1,4 +1,4 @@
-# 06 — Agent Verification Checklist (`2026-07-28`)
+# 06 â€” Agent Verification Checklist (`2026-07-28`)
 
 Agents **MUST** run and pass all applicable checks in this checklist after modifying protocol, transport, tool, or OAuth code before reporting completion.
 
@@ -14,7 +14,7 @@ npm run format:check
 npx tsc --noEmit
 ```
 
-Verify compliance with [`AGENTS.md`](../AGENTS.md):
+Verify compliance with [`AGENTS.md`](../../AGENTS.md):
 
 - Clean Architecture boundaries preserved (`domain` -> zero transport/HTTP/SDK leaks; `application` -> orchestration/ports; `infrastructure` -> concrete clients/D1/crypto; `presentation` -> HTTP/MCP/OAuth controllers).
 - Exhaustive English TSDoc (`/** ... */`) on all new/modified classes, interfaces, types, methods, functions, properties, and constants (including `private`).
@@ -36,7 +36,7 @@ Start a local Worker (`npm run dev`, typically `http://localhost:8787`) or execu
 | 5   | **`Mcp-Param-*` & Base64 Sentinel**      | `tools/call` on any tool with `x-mcp-header` using plain ASCII and non-ASCII (`=?base64?...?=`)                | Plain and decoded Base64 values match body; mismatched/missing `Mcp-Param-*` returns `400` + `-32020`.                                                                                                     |
 | 6   | **Missing Required `_meta` (`-32602`)**  | `POST /mcp` omitting `io.modelcontextprotocol/protocolVersion` or `io.modelcontextprotocol/clientCapabilities` | `400 Bad Request`; JSON-RPC error `code: -32602`.                                                                                                                                                          |
 | 7   | **Unsupported Version (`-32022`)**       | `POST /mcp` with `MCP-Protocol-Version: 2025-11-25` and matching `_meta`                                       | `400 Bad Request`; JSON-RPC error `code: -32022` with `error.data.supported` containing `["2026-07-28"]`.                                                                                                  |
-| 8   | **Legacy `initialize` Rejected**         | `POST /mcp` sending `method: "initialize"`                                                                     | Rejected (`4xx`); error explicitly names `"2026-07-28"` and does NOT mint `Mcp-Session-Id`.                                                                                                                |
+| 8   | **Dual-Protocol `initialize` Handoff**   | `POST /mcp` sending `method: "initialize"` (`2025-11-25`, no `_meta` envelope)                                 | Routed to the backward-compatible `2025-11-25` stateless lane (`200 OK`, `protocolVersion: "2025-11-25"`, NO `Mcp-Session-Id`). See [`docs/2025-11-25/`](../2025-11-25/README.md).                         |
 | 9   | **Unknown RPC Method (`-32601`)**        | `POST /mcp`, `Mcp-Method: foo/bar`, valid `_meta`                                                              | `404 Not Found`; JSON-RPC error `code: -32601`.                                                                                                                                                            |
 | 10  | **Missing Client Capability (`-32021`)** | Request requiring `elicitation` without `clientCapabilities.elicitation`                                       | `400 Bad Request`; JSON-RPC error `code: -32021` with `error.data.requiredCapabilities`.                                                                                                                   |
 | 11  | **`GET /mcp` & `DELETE /mcp`**           | `GET /mcp` and `DELETE /mcp`                                                                                   | `405 Method Not Allowed`; no `Mcp-Session-Id` header returned.                                                                                                                                             |
@@ -82,11 +82,11 @@ curl -i -X POST http://localhost:8787/mcp \
 
 ## 4. Anti-Legacy Regression Grep Gate
 
-Before completing any MCP protocol refactoring or feature work, scan `src/` to confirm no deprecated or removed `2024-11-05`–`2025-11-25` artifacts remain or were accidentally introduced:
+Before completing any MCP protocol refactoring or feature work, scan `src/` to confirm no deprecated or removed `2024-11-05`â€“`2025-11-25` artifacts remain or were accidentally introduced:
 
 ```powershell
 Select-String -Path (Get-ChildItem -Recurse src -Filter *.ts).FullName -Pattern `
-  "mcp-session-id|Mcp-Session-Id|Last-Event-ID|event: endpoint|logging/setLevel|roots/list|sampling/createMessage|notifications/elicitation/complete|elicitationId|-32002|-32042|legacy:\s*[`"']stateless[`"']"
+  "mcp-session-id|Mcp-Session-Id|Last-Event-ID|event: endpoint|logging/setLevel|roots/list|sampling/createMessage|notifications/elicitation/complete|elicitationId|-32002|-32042|/oauth/register"
 ```
 
-- **Target Outcome**: Zero unexpected matches in production protocol handlers (`src/`). Any intentional exception (e.g., temporary compatibility flag documented by an explicit user requirement) **MUST** be justified in PR notes.
+- **Target Outcome**: Zero unexpected matches in production protocol handlers (`src/`). Note that [`McpProtocolController`](../../src/presentation/controllers/mcp-protocol.controller.ts) intentionally uses `legacy: "stateless"` with `supportedProtocolVersions: ["2025-11-25"]` exclusively for the `2025-11-25` lane documented in [`docs/2025-11-25/`](../2025-11-25/README.md).

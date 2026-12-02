@@ -604,7 +604,7 @@ describe("MCP 2026-07-28 Protocol, Transport, OAuth Resource Server & E2E Workfl
       expect(payload.error?.data?.supported).toEqual(["2026-07-28"]);
     });
 
-    it("Case 8: Legacy initialize request is rejected with 400 naming '2026-07-28' and emits no Mcp-Session-Id", async () => {
+    it("Case 8: Legacy 2025-11-25 initialize request succeeds via backward-compatible stateless lane without Mcp-Session-Id", async () => {
       const { executionContext } = createMockExecutionContext();
       const response = await mcpServerWorker.fetch(
         createMcpPostRequest({
@@ -626,12 +626,11 @@ describe("MCP 2026-07-28 Protocol, Transport, OAuth Resource Server & E2E Workfl
         executionContext,
       );
 
-      expect(response.status).toBe(400);
+      expect(response.status).toBe(200);
       expect(response.headers.get("mcp-session-id")).toBeNull();
       const payload = await parseMcpResponseBody(response);
-      expect(payload.error?.code).toBe(-32022);
-      expect(payload.error?.data?.supported).toEqual(["2026-07-28"]);
-      expect(JSON.stringify(payload.error)).toContain("2026-07-28");
+      expect(payload.result?.protocolVersion).toBe("2025-11-25");
+      expect(payload.result?.resultType).toBeUndefined();
     });
 
     it("Case 9: Unknown RPC method (foo/bar) returns 404 Not Found with JSON-RPC -32601", async () => {

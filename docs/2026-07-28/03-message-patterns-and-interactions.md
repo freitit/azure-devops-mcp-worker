@@ -1,6 +1,6 @@
-# 03 — Message Patterns and Interactions (`2026-07-28`)
+# 03 â€” Message Patterns and Interactions (`2026-07-28`)
 
-This document defines the three core MCP `2026-07-28` interaction patterns—**Request/Response**, **Multi Round-Trip Requests (MRTR)**, and **Subscribe and Notify (`subscriptions/listen`)**—together with **Elicitation**, **Progress**, and **Cancellation**.
+This document defines the three core MCP `2026-07-28` interaction patternsâ€”**Request/Response**, **Multi Round-Trip Requests (MRTR)**, and **Subscribe and Notify (`subscriptions/listen`)**â€”together with **Elicitation**, **Progress**, and **Cancellation**.
 
 ---
 
@@ -107,14 +107,14 @@ Used for in-band structured non-sensitive inputs. `requestedSchema` **MUST** be 
 **Form Mode Prohibitions**:
 
 - **MUST NOT** use nested objects, arbitrary arrays, or complex JSON Schema composition beyond the flat enum patterns above.
-- **MUST NOT** request sensitive secrets (passwords, Azure DevOps PATs, API keys, tokens) in form mode — form inputs pass through the MCP client and potentially LLM context.
+- **MUST NOT** request sensitive secrets (passwords, Azure DevOps PATs, API keys, tokens) in form mode â€” form inputs pass through the MCP client and potentially LLM context.
 
 ### 3.2 URL Mode (`mode: "url"`)
 
 Used for out-of-band sensitive input or third-party OAuth flows (e.g., entering a secret on a server-hosted HTTPS page) without exposing secrets to the MCP client:
 
 - **MUST** set `mode: "url"`, `url` (valid `https:` URL), and `message`.
-- **MUST NOT** emit removed `2025-11-25` fields (`elicitationId`) or `notifications/elicitation/complete` — encode correlation inside signed `requestState`.
+- **MUST NOT** emit removed `2025-11-25` fields (`elicitationId`) or `notifications/elicitation/complete` â€” encode correlation inside signed `requestState`.
 - **MUST NOT** use URL mode elicitation as a substitute for MCP client-to-server OAuth 2.1 authorization (see [05-authorization-and-security.md](./05-authorization-and-security.md)).
 - **Anti-Phishing Requirement**: The server **MUST** verify that the end-user completing the out-of-band web flow in the browser is the exact same authenticated principal (`sub`) who initiated the MCP request, using a mechanism tamper-resistant against URL modification.
 - **Zero Credential Leakage**: Credentials/tokens collected out-of-band **MUST** stay on the server and **MUST NEVER** be returned to the MCP client.

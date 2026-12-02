@@ -6,131 +6,113 @@
 
 # Azure DevOps Remote MCP Server on Cloudflare Workers
 
-> This project is ported and enhanced from Microsoft's official repository: [microsoft/azure-devops-mcp](https://github.com/microsoft/azure-devops-mcp), redesigned to run as a lightweight, serverless edge service on **Cloudflare Workers**.
+> This project is ported and enhanced from Microsoft's official repository: [microsoft/azure-devops-mcp](https://github.com/microsoft/azure-devops-mcp), redesigned as a dual-protocol, stateless serverless edge service on **Cloudflare Workers**.
 
-The server implements the standard **Model Context Protocol (MCP)** specification (supporting both **Streamable HTTP** and **Server-Sent Events - SSE**). It is fully compatible with **Gemini Web**, Claude Desktop, Cursor, etc., connecting directly to **Azure DevOps Services** via a **Personal Access Token (PAT)** without being restricted by Microsoft Entra ID (Azure AD) tenant policies.
-
----
-
-## ⚡ Key Highlights & Enhancements over the Original
-
-1. **Serverless Edge on Cloudflare Workers:**
-   - Free tier includes **100,000 requests/day** (~3 million requests/month).
-   - **Zero Cold Start (0ms)** with V8 Isolates; eliminates heavy Docker containers and cloud registry storage costs.
-2. **Human-in-the-Loop (HITL) Approvals via Telegram & Cloudflare D1:**
-   - Safe write operations: All mutating tools (`*_write`) transition into a `Hold` state, persisted into a **Cloudflare D1 SQLite database**, and instantly notify you on **Telegram** with interactive buttons: `[✅ Approve]` and `[❌ Reject]`.
-   - Polling mechanism (`action_get_status`) prevents AI agents from timing out while awaiting user authorization.
-3. **Dual-Tier Security for Telegram Webhook:**
-   - Header authentication via Telegram's `X-Telegram-Bot-Api-Secret-Token`.
-   - Caller verification ensures only the authorized user (`TELEGRAM_CHAT_ID`) can approve or reject actions.
-4. **Full Gemini Web & OAuth 2.1 Compatibility:**
-   - Built-in **OAuth 2.1** and **HTTP Basic Authentication** endpoints guard the server against unauthorized public access.
-5. **Runtime Auto-Provisioning for Database Tables:**
-   - Cloudflare D1 tables and indexes are created automatically at runtime (`CREATE TABLE IF NOT EXISTS`), eliminating manual SQL migrations.
+The server implements the **Model Context Protocol (MCP)** over **Stateless Streamable HTTP** (`POST /mcp`) supporting both **[MCP `2026-07-28`](docs/2026-07-28/README.md)** and **[MCP `2025-11-25`](docs/2025-11-25/README.md)** concurrently. It connects directly to **Azure DevOps Services** via a server-managed **Personal Access Token (PAT)** without being blocked by Microsoft Entra ID tenant policies.
 
 ---
 
-## 📋 Environment Variables & Secrets Reference
+## ⚡ Key Highlights & Architecture
 
-The project combines non-sensitive configurations in `wrangler.jsonc` with encrypted Cloudflare Secrets:
+1. **Dual-Protocol Stateless Edge (`2026-07-28` + `2025-11-25`):**
+   - Single canonical `POST /mcp` endpoint (`GET /mcp` and `DELETE /mcp` return `405 Method Not Allowed`; no `Mcp-Session-Id`, no legacy `/sse`, no JSON-RPC batching).
+   - Era-isolated `McpServer` instances: `2026-07-28` serves `server/discover`, `_meta` envelopes, `CacheableResult`, and `Mcp-Param-*` headers; `2025-11-25` serves `initialize`, `notifications/initialized`, `ping`, `tools/list`, and `tools/call`.
+2. **Two-Worker OAuth 2.1 & OpenID Connect Discovery 1.0:**
+   - **Authorization Server Worker (`azure-devops-mcp-auth`)**: Serves **RFC 8414** (`/.well-known/oauth-authorization-server`), dedicated **OpenID Connect Discovery 1.0** (`/.well-known/openid-configuration*` including path-insertion/path-appending + `/.well-known/jwks.json`), **Client ID Metadata Documents (CIMD)** (`SEP-991`, RFC 7591 `/oauth/register` disabled), **PKCE `S256`**, CSRF/anti-framing `/oauth/authorize` consent UI, and Service Binding `validateToken` RPC.
+   - **MCP Resource Server Worker (`azure-devops-mcp-worker`)**: Serves **RFC 9728** (`/.well-known/oauth-protected-resource/mcp`), enforces `Origin`/`Host`/non-wildcard CORS guards, and performs **step-up `403 insufficient_scope`** authorization (`mcp:read` vs `mcp:write`).
+3. **Human-in-the-Loop (HITL) Approvals via Telegram & Cloudflare D1:**
+   - All mutating tools (`*_write`) stage a `Hold` action record (15-minute TTL) in **Cloudflare D1** keyed by `owner_user_id` and an opaque `act_<16-hex>` handle, notifying **Telegram** with interactive `[✅ Approve]` and `[❌ Reject]` buttons.
+   - Agents poll `action_get_status` safely without HTTP timeouts.
+4. **Dual-Tier Telegram Webhook & Output Security:**
+   - Constant-time verification of `X-Telegram-Bot-Api-Secret-Token` (`TELEGRAM_WEBHOOK_SECRET`), authorized sender check (`TELEGRAM_CHAT_ID`), atomic `Hold -> Executing -> Approved` claiming, and Spotlight delimiter wrapping on untrusted Azure DevOps payloads.
 
-| Variable Name             |        Type        | Purpose                                                                  | Configuration Method                                |
-| :------------------------ | :----------------: | :----------------------------------------------------------------------- | :-------------------------------------------------- |
-| `AZURE_DEVOPS_ORG`        | Plaintext (`vars`) | Your Azure DevOps organization name (e.g., `example-org`).               | Set in `wrangler.jsonc`                             |
-| `MCP_ENABLED_TOOLSETS`    | Plaintext (`vars`) | Enabled toolset domains (default: `repos,wit,core,pipelines`).           | Set in `wrangler.jsonc`                             |
-| `CLIENT_ID`               | Plaintext (`vars`) | Client identifier for Gemini Web OAuth (e.g., `my-client`).              | Set in `wrangler.jsonc`                             |
-| `TELEGRAM_CHAT_ID`        | Plaintext (`vars`) | Your private Telegram User ID for approval alerts.                       | Set in `wrangler.jsonc`                             |
-| `PERSONAL_ACCESS_TOKEN`   |   **Secret** 🔒    | Azure DevOps PAT with read/write access to Repos, Boards, and Pipelines. | `npx wrangler secret put PERSONAL_ACCESS_TOKEN`     |
-| `CLIENT_SECRET`           |   **Secret** 🔒    | Secret password for OAuth authentication between Gemini Web and Worker.  | `npx wrangler secret put CLIENT_SECRET`             |
-| `TELEGRAM_BOT_TOKEN`      |   **Secret** 🔒    | Telegram Bot token received from `@BotFather`.                           | `npx wrangler secret put TELEGRAM_BOT_TOKEN`        |
-| `TELEGRAM_WEBHOOK_SECRET` |   **Secret** 🔒    | Anti-forgery secret token for the Telegram Webhook callback.             | `npx wrangler secret put TELEGRAM_WEBHOOK_SECRET`   |
-| `DB`                      |   **D1 Binding**   | Binding to the Cloudflare D1 Database storing approval action records.   | Configured under `d1_databases` in `wrangler.jsonc` |
+---
+
+## 📚 Protocol Documentation (Separated by Version)
+
+- **Documentation Hub**: [docs/README.md](docs/README.md)
+- **MCP `2026-07-28`**: [docs/2026-07-28/README.md](docs/2026-07-28/README.md)
+- **MCP `2025-11-25`**: [docs/2025-11-25/README.md](docs/2025-11-25/README.md)
+
+---
+
+## 📋 Environment Variables, Secrets & Bindings
+
+### Authorization Server Worker (`wrangler.auth.jsonc`)
+
+| Name                  |        Type        | Purpose                                                                                           |
+| :-------------------- | :----------------: | :------------------------------------------------------------------------------------------------ |
+| `OAUTH_ISSUER`        | Plaintext (`vars`) | Canonical OAuth 2.1 issuer origin URL (e.g., `http://localhost:8788` or `https://<auth-domain>`). |
+| `MCP_RESOURCE_URL`    | Plaintext (`vars`) | Canonical MCP Resource URL bound as token audience (e.g., `http://localhost:8787/mcp`).           |
+| `OAUTH_ACCESS_SECRET` |   **Secret** 🔒    | Optional shared passphrase protecting the `/oauth/authorize` consent UI (`wrangler secret put`).  |
+| `OAUTH_KV`            |   **KV Binding**   | Cloudflare KV namespace storing OAuth grants, consent transactions, tokens, and CIMD cache.       |
+
+### MCP Resource Server Worker (`wrangler.jsonc`)
+
+| Name                           |        Type         | Purpose                                                                             |
+| :----------------------------- | :-----------------: | :---------------------------------------------------------------------------------- |
+| `AZURE_DEVOPS_ORG`             | Plaintext (`vars`)  | Azure DevOps organization name (e.g., `example-org`).                               |
+| `MCP_ENABLED_TOOLSETS`         | Plaintext (`vars`)  | Enabled toolsets: `"repos,wit,core,pipelines"` or `"all"`.                          |
+| `TELEGRAM_CHAT_ID`             | Plaintext (`vars`)  | Authorized Telegram user/chat ID permitted to approve or reject staged actions.     |
+| `OAUTH_ISSUER`                 | Plaintext (`vars`)  | Authorization Server issuer URL advertised in RFC 9728 Protected Resource Metadata. |
+| `MCP_RESOURCE_URL`             | Plaintext (`vars`)  | Canonical `/mcp` Resource URL used for RFC 9728 metadata and audience validation.   |
+| `MCP_ALLOWED_HOSTNAMES`        | Plaintext (`vars`)  | Comma-separated allowed HTTP `Host` header hostnames for `/mcp`.                    |
+| `MCP_ALLOWED_ORIGIN_HOSTNAMES` | Plaintext (`vars`)  | Comma-separated allowed `Origin` hostnames for `/mcp` (wildcards `*` are rejected). |
+| `MCP_CORS_ORIGIN`              | Plaintext (`vars`)  | Explicit non-wildcard CORS `Access-Control-Allow-Origin` value(s) for `/mcp`.       |
+| `PERSONAL_ACCESS_TOKEN`        |    **Secret** 🔒    | Azure DevOps PAT with read/write access to Repos, Boards, and Pipelines.            |
+| `TELEGRAM_BOT_TOKEN`           |    **Secret** 🔒    | Telegram Bot token from `@BotFather`.                                               |
+| `TELEGRAM_WEBHOOK_SECRET`      |    **Secret** 🔒    | Secret token verified against `X-Telegram-Bot-Api-Secret-Token`.                    |
+| `AUTH_SERVER`                  | **Service Binding** | Private RPC binding to `azure-devops-mcp-auth` (`validateToken`).                   |
+| `DB`                           |   **D1 Binding**    | Cloudflare D1 database storing HITL `actions` records (with `migrations/`).         |
 
 ---
 
 ## 🛠️ MCP Tools Catalog
 
-| Domain        | Tool Name                        | Description & Supported Actions                                                                                                             |
-| :------------ | :------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Repos**     | `repo_pull_request`              | Fetch Pull Request details (title, author, status, source/target branches, review votes).                                                   |
-| **Repos**     | `repo_file`                      | Read file contents directly from Azure DevOps Git repositories.                                                                             |
-| **Repos**     | `repo_pull_request_thread`       | Read all review comments and discussion threads within a Pull Request.                                                                      |
-| **Repos**     | `repo_pull_request_thread_write` | Manage PR review threads: create (`create`), reply (`reply`), edit comment (`update`), or change status (`update_status`) (HITL Protected). |
-| **Repos**     | `repo_pull_request_write`        | Create (`create`) or update (`update`) Pull Requests (status, title, description) (HITL Protected).                                         |
-| **Boards**    | `wit_work_item`                  | Retrieve User Stories, Tasks, Bugs, or Epics by ID or list of IDs.                                                                          |
-| **Boards**    | `wit_work_item_write`            | Create (`create`) or update (`update`) Work Items (title, state, fields, assignedTo) (HITL Protected).                                      |
-| **Boards**    | `wit_work_item_comment_write`    | Post discussion comments to Work Items (HITL Protected).                                                                                    |
-| **Boards**    | `wit_query`                      | Query work items using WIQL (Work Item Query Language).                                                                                     |
-| **HITL**      | `action_get_status`              | Poll approval status and execution outcome using an action's `tracingToken`.                                                                |
-| **Core**      | `core_list_projects`             | List all projects within the Azure DevOps organization.                                                                                     |
-| **Core**      | `core_list_project_teams`        | List teams belonging to a specific project.                                                                                                 |
-| **Pipelines** | `pipelines_build`                | Check execution status and history of Build / CI Pipelines.                                                                                 |
-| **Pipelines** | `pipelines_build_log`            | Retrieve raw build step logs.                                                                                                               |
+| Domain        | Tool Name                        |    Scope    | Description & Supported Actions                                                                            |
+| :------------ | :------------------------------- | :---------: | :--------------------------------------------------------------------------------------------------------- |
+| **Repos**     | `repo_pull_request`              | `mcp:read`  | Fetch Pull Request details (title, author, status, source/target branches, review votes).                  |
+| **Repos**     | `repo_file`                      | `mcp:read`  | Read file contents directly from Azure DevOps Git repositories.                                            |
+| **Repos**     | `repo_pull_request_thread`       | `mcp:read`  | Read review comments and discussion threads within a Pull Request.                                         |
+| **Repos**     | `repo_pull_request_thread_write` | `mcp:write` | Manage PR review threads: `create`, `reply`, `update`, or `update_status` (HITL Protected, 15-minute TTL). |
+| **Repos**     | `repo_pull_request_write`        | `mcp:write` | `create` or `update` Pull Requests (HITL Protected, 15-minute TTL).                                        |
+| **Boards**    | `wit_work_item`                  | `mcp:read`  | Retrieve User Stories, Tasks, Bugs, or Epics by ID or list of IDs.                                         |
+| **Boards**    | `wit_work_item_write`            | `mcp:write` | `create` or `update` Work Items (title, state, fields, assignedTo) (HITL Protected, 15-minute TTL).        |
+| **Boards**    | `wit_work_item_comment_write`    | `mcp:write` | Post discussion comments to Work Items (HITL Protected, 15-minute TTL).                                    |
+| **Boards**    | `wit_query`                      | `mcp:read`  | Query work items using WIQL (Work Item Query Language).                                                    |
+| **HITL**      | `action_get_status`              | `mcp:read`  | Poll approval status and execution outcome using an action's `tracingToken` (`act_*`, 15-minute TTL).      |
+| **Core**      | `core_list_projects`             | `mcp:read`  | List all projects within the Azure DevOps organization.                                                    |
+| **Core**      | `core_list_project_teams`        | `mcp:read`  | List teams belonging to a specific project.                                                                |
+| **Pipelines** | `pipelines_build`                | `mcp:read`  | Check execution status and history of Build / CI Pipelines.                                                |
+| **Pipelines** | `pipelines_build_log`            | `mcp:read`  | Retrieve raw build step logs.                                                                              |
 
 ---
 
-## 🚀 Quick Deployment Guide
+## 🚀 Quick Deployment & Local Development
 
-### Step 1: Create the Cloudflare D1 Database
-
-> 💡 Database tables are provisioned automatically on first request. You only need to create the database instance once:
-
-- **Option A (Via Cloudflare Dashboard - Recommended):**
-  Navigate to Dashboard -> **Workers & Pages** -> select Worker `azure-devops-mcp-worker` -> **Settings** -> **Bindings** -> Click **Add** -> **D1 Database**:
-  - Variable name: `DB`
-  - D1 database: Click **Create new database**, name it `azure-devops-mcp-db` -> **Save & Deploy**.
-- **Option B (Via CLI):**
-  ```bash
-  npx wrangler d1 create azure-devops-mcp-db
-  ```
-  Paste the returned `database_id` UUID into `wrangler.jsonc`.
-
-### Step 2: Configure Telegram Bot & Store Secrets
-
-1. In Telegram, chat with `@BotFather` and send `/newbot` to create your bot and obtain `TELEGRAM_BOT_TOKEN`.
-2. Chat with `@userinfobot` to retrieve your personal numerical ID and set it as `TELEGRAM_CHAT_ID` in `wrangler.jsonc`.
-3. Store sensitive secrets on Cloudflare:
-
+1. **Provision Cloudflare KV & D1**:
+   - Create `OAUTH_KV` and update `wrangler.auth.jsonc`.
+   - Create `azure-devops-mcp-db` (`npx wrangler d1 create azure-devops-mcp-db`), apply `migrations/` (or let runtime auto-provision), and update `wrangler.jsonc`.
+2. **Set Secrets**:
    ```bash
-   npx wrangler secret put PERSONAL_ACCESS_TOKEN
-   # Paste your Azure DevOps Personal Access Token
-
-   npx wrangler secret put CLIENT_SECRET
-   # Enter your custom client secret for Gemini Web authentication
-
-   npx wrangler secret put TELEGRAM_BOT_TOKEN
-   # Paste your Telegram Bot token
-
-   npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
-   # Enter a random secret token to secure webhook callbacks
+   npx wrangler secret put OAUTH_ACCESS_SECRET --config wrangler.auth.jsonc
+   npx wrangler secret put PERSONAL_ACCESS_TOKEN --config wrangler.jsonc
+   npx wrangler secret put TELEGRAM_BOT_TOKEN --config wrangler.jsonc
+   npx wrangler secret put TELEGRAM_WEBHOOK_SECRET --config wrangler.jsonc
    ```
-
-4. Register the Webhook with Telegram:
+3. **Deploy Both Workers**:
    ```bash
-   curl -X POST "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/setWebhook" \
-     -H "Content-Type: application/json" \
-     -d '{
-       "url": "https://<your-worker-domain>/telegram/webhook",
-       "secret_token": "<TELEGRAM_WEBHOOK_SECRET>"
-     }'
+   npm run deploy
    ```
-
-### Step 3: Deploy to Cloudflare Workers
-
-```bash
-npm run deploy
-```
-
----
-
-## 🤖 Connecting to Gemini Web
-
-In Gemini Web, open **Settings** -> **Connected Apps** -> **Connect to an MCP Server**:
-
-- **MCP server URL:** `https://<your-worker-domain>/mcp`
-- **Client ID:** Enter the `CLIENT_ID` defined in `wrangler.jsonc` (e.g., `my-client`).
-- **Client secret:** Enter the secret value you provided to `npx wrangler secret put CLIENT_SECRET`.
-- Click **Next** to complete the connection!
+4. **Local Development**:
+   ```bash
+   npm run dev:auth
+   npm run dev:mcp
+   ```
+5. **Verification**:
+   ```bash
+   npm run lint && npm run format:check && npm run typecheck && npm test
+   ```
 
 ---
 

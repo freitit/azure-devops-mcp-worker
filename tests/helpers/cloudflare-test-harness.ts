@@ -1791,6 +1791,142 @@ export function createMcpPostRequest(options: CreateMcpPostRequestOptions): Requ
 }
 
 /**
+ * @description Options for constructing a legacy MCP `2025-11-25` `POST /mcp` JSON-RPC request
+ * without `2026-07-28` `_meta` envelopes or `Mcp-Method` / `Mcp-Name` / `Mcp-Param-*` headers.
+ */
+export interface CreateLegacyMcpPostRequestOptions {
+  /**
+   * @description Target MCP endpoint URL (defaults to `DEFAULT_MCP_RESOURCE_URL`).
+   */
+  requestUrl?: string;
+
+  /**
+   * @description Bearer access token placed in the `Authorization` header when provided.
+   */
+  accessToken?: string;
+
+  /**
+   * @description JSON-RPC method name (defaults to `"initialize"`).
+   */
+  method?: string;
+
+  /**
+   * @description JSON-RPC request identifier (defaults to `"legacy-request-1"`, omitted when `isNotification` is true).
+   */
+  requestId?: string | number | null;
+
+  /**
+   * @description Optional `MCP-Protocol-Version` HTTP header sent on post-initialize requests.
+   */
+  protocolVersionHeader?: string;
+
+  /**
+   * @description Explicit `Accept` header value (defaults to `"application/json, text/event-stream"`).
+   */
+  acceptHeader?: string;
+
+  /**
+   * @description When true, omits the `Accept` header completely.
+   */
+  omitAcceptHeader?: boolean;
+
+  /**
+   * @description Explicit `Content-Type` header value (defaults to `"application/json"`).
+   */
+  contentType?: string;
+
+  /**
+   * @description Optional `Origin` header value.
+   */
+  originHeader?: string;
+
+  /**
+   * @description Explicit HTTP `Host` header value (defaults to `"localhost:8787"`).
+   */
+  hostHeader?: string;
+
+  /**
+   * @description Optional JSON-RPC `params` payload.
+   */
+  parameters?: Record<string, unknown>;
+
+  /**
+   * @description When true, omits `id` so the message is formatted as a JSON-RPC notification.
+   */
+  isNotification?: boolean;
+
+  /**
+   * @description Optional raw request body string overriding serialized JSON-RPC payload.
+   */
+  rawBody?: string;
+
+  /**
+   * @description Additional HTTP headers merged onto the request.
+   */
+  extraHeaders?: Record<string, string>;
+}
+
+/**
+ * @description Builds a standard MCP `2025-11-25` `POST /mcp` Web Request without `2026-07-28` `_meta` envelopes
+ * or custom `Mcp-*` mirror headers.
+ * @param options Legacy request construction options.
+ * @returns Configured Web `Request` targeting `/mcp`.
+ */
+export function createLegacyMcpPostRequest(options: CreateLegacyMcpPostRequestOptions): Request {
+  const requestUrl = options.requestUrl ?? DEFAULT_MCP_RESOURCE_URL;
+  const parsedUrl = new URL(requestUrl);
+  const method = options.method ?? "initialize";
+
+  const headers = new Headers();
+  headers.set("Host", options.hostHeader ?? parsedUrl.host);
+  headers.set("Content-Type", options.contentType ?? "application/json");
+  if (!options.omitAcceptHeader) {
+    headers.set("Accept", options.acceptHeader ?? "application/json, text/event-stream");
+  }
+
+  if (options.accessToken !== undefined) {
+    headers.set("Authorization", `Bearer ${options.accessToken}`);
+  }
+  if (options.protocolVersionHeader !== undefined) {
+    headers.set("MCP-Protocol-Version", options.protocolVersionHeader);
+  }
+  if (options.originHeader !== undefined) {
+    headers.set("Origin", options.originHeader);
+  }
+  if (options.extraHeaders) {
+    for (const [headerName, headerValue] of Object.entries(options.extraHeaders)) {
+      headers.set(headerName, headerValue);
+    }
+  }
+
+  let bodyText: string;
+  if (options.rawBody !== undefined) {
+    bodyText = options.rawBody;
+  } else {
+    const payload: Record<string, unknown> = {
+      jsonrpc: "2.0",
+      method,
+    };
+
+    if (!options.isNotification) {
+      payload.id = options.requestId === undefined ? "legacy-request-1" : options.requestId;
+    }
+
+    if (options.parameters !== undefined) {
+      payload.params = options.parameters;
+    }
+
+    bodyText = JSON.stringify(payload);
+  }
+
+  return new Request(requestUrl, {
+    method: "POST",
+    headers,
+    body: bodyText,
+  });
+}
+
+/**
  * @description Parsed JSON-RPC response envelope returned by `parseMcpResponseBody`.
  */
 export interface JsonRpcResponseEnvelope {

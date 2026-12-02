@@ -1,4 +1,4 @@
-# 05 — Authorization and Security (`2026-07-28`)
+# 05 â€” Authorization and Security (`2026-07-28`)
 
 This document defines the normative HTTP authorization, OAuth 2.1, and security requirements of MCP `2026-07-28`, mapped onto Cloudflare Workers and `@cloudflare/workers-oauth-provider` (`^1.4.0`).
 
@@ -6,16 +6,16 @@ This document defines the normative HTTP authorization, OAuth 2.1, and security 
 
 ## 1. OAuth 2.1 Roles and Standards Baseline
 
-Remote MCP over Streamable HTTP acts as an **OAuth 2.1 Resource Server** paired with an **Authorization Server** (either co-hosted via `OAuthProvider` in [`src/index.ts`](../src/index.ts) or external).
+Remote MCP over Streamable HTTP acts as an **OAuth 2.1 Resource Server** paired with an **Authorization Server** (either co-hosted via `OAuthProvider` in [`src/index.ts`](../../src/index.ts) or external).
 
 Mandatory standards profile:
 
-- **OAuth 2.1** (`draft-ietf-oauth-v2-1-13`) — PKCE required; implicit and ROPC flows prohibited.
-- **RFC 6750** — Bearer token usage (`Authorization: Bearer <token>`) and `WWW-Authenticate` challenges.
-- **RFC 9728** — OAuth 2.0 Protected Resource Metadata.
-- **RFC 8414** / **OIDC Discovery 1.0** — Authorization Server Metadata.
-- **RFC 8707** — Resource Indicators (`resource` parameter & token audience binding).
-- **RFC 9207** — Authorization Server Issuer Identification (`iss` response parameter).
+- **OAuth 2.1** (`draft-ietf-oauth-v2-1-13`) â€” PKCE required; implicit and ROPC flows prohibited.
+- **RFC 6750** â€” Bearer token usage (`Authorization: Bearer <token>`) and `WWW-Authenticate` challenges.
+- **RFC 9728** â€” OAuth 2.0 Protected Resource Metadata.
+- **RFC 8414** / **OIDC Discovery 1.0** â€” Authorization Server Metadata.
+- **RFC 8707** â€” Resource Indicators (`resource` parameter & token audience binding).
+- **RFC 9207** â€” Authorization Server Issuer Identification (`iss` response parameter).
 - **OAuth Client ID Metadata Documents (CIMD)** (`draft-ietf-oauth-client-id-metadata-document-00`).
 
 ---
@@ -62,8 +62,8 @@ When `clientIdMetadataDocumentEnabled: true` is active:
 1. **URL-Formatted `client_id`**: A client's `client_id` is an `https:` URL with a non-empty path (e.g., `https://app.example.com/oauth/client-metadata.json`).
 2. **Fetch & Exact Match Validation**: Fetch the JSON metadata document respecting HTTP cache headers, verify valid JSON containing `client_id`, `client_name`, and `redirect_uris`, and **MUST** verify that `document.client_id === requestedClientId` (exact string match).
 3. **Redirect URI Validation**: **MUST** validate that the authorization request's `redirect_uri` is present in `document.redirect_uris`.
-4. **SSRF Protections**: Because the AS fetches a client-supplied `https:` URL, **MUST** defend against Server-Side Request Forgery (block loopback, link-local, RFC 1918 private IP ranges, enforce strict timeouts and maximum response size, reject unsafe redirects). Note that Cloudflare Workers `global_fetch_strictly_public` compatibility flag in [`wrangler.jsonc`](../wrangler.jsonc) helps enforce public-only outbound fetches.
-5. **Localhost Redirect Warnings**: CIMD cannot prevent `localhost` impersonation on its own. Consent UI (`/oauth/authorize`) **MUST** clearly display the redirect host and **SHOULD** render an explicit warning for `localhost` / `127.0.0.1` / `[::1]` redirect URIs (as implemented in [`OAuthAuthorizeController`](../src/presentation/controllers/oauth-authorize.controller.ts)).
+4. **SSRF Protections**: Because the AS fetches a client-supplied `https:` URL, **MUST** defend against Server-Side Request Forgery (block loopback, link-local, RFC 1918 private IP ranges, enforce strict timeouts and maximum response size, reject unsafe redirects). Note that Cloudflare Workers `global_fetch_strictly_public` compatibility flag in [`wrangler.jsonc`](../../wrangler.jsonc) helps enforce public-only outbound fetches.
+5. **Localhost Redirect Warnings**: CIMD cannot prevent `localhost` impersonation on its own. Consent UI (`/oauth/authorize`) **MUST** clearly display the redirect host and **SHOULD** render an explicit warning for `localhost` / `127.0.0.1` / `[::1]` redirect URIs (as implemented in [`OAuthAuthorizeController`](../../src/presentation/controllers/oauth-authorize.controller.ts)).
 6. **Domain Trust Policies**: Authorization servers **MAY** enforce an allowlist/trust policy over CIMD domains.
 
 ---
@@ -71,7 +71,7 @@ When `clientIdMetadataDocumentEnabled: true` is active:
 ## 4. Authorization Flow, RFC 9207 `iss`, and RFC 8707 `resource`
 
 - **PKCE Mandatory**: All authorization code flows **MUST** use PKCE (`S256`).
-- **Issuer Identification (`iss`)**: Authorization responses (including error redirects) **SHOULD** (expected `MUST` in the next MCP revision) include `iss` per RFC 9207 §2 and advertise `authorization_response_iss_parameter_supported: true`. Clients perform exact un-normalized RFC 3986 §6.2.1 string comparison against the recorded issuer.
+- **Issuer Identification (`iss`)**: Authorization responses (including error redirects) **SHOULD** (expected `MUST` in the next MCP revision) include `iss` per RFC 9207 Â§2 and advertise `authorization_response_iss_parameter_supported: true`. Clients perform exact un-normalized RFC 3986 Â§6.2.1 string comparison against the recorded issuer.
 - **Resource Binding (`resource`)**: Clients send `resource` (RFC 8707) on authorization and token requests. Issued access tokens **MUST** be bound to the canonical MCP server URI (`aud` / `resource` claim).
 - **State & Redirect Safety**: Enforce exact `state` matching and never open-redirect to unvalidated `redirect_uri` targets; render a local error page when `redirect_uri` is untrusted or invalid.
 
@@ -83,7 +83,7 @@ When `clientIdMetadataDocumentEnabled: true` is active:
 2. **Audience & Token Validation**: Validate token signature/lookup, expiration, and intended audience (`MCP_RESOURCE_URL` / canonical `/mcp` URL) on every `/mcp` request. Reject invalid, expired, or foreign-audience tokens with **`401 Unauthorized`**.
 3. **Zero Token Passthrough (Strict Isolation)**:
    - MCP servers **MUST NOT** forward the client's MCP Bearer token to upstream APIs.
-   - In `azure-devops-mcp-workers`, upstream Azure DevOps requests use server-managed credentials (`PERSONAL_ACCESS_TOKEN` or a dedicated server-held upstream OAuth token) strictly isolated inside [`AzureDevOpsClient`](../src/infrastructure/adapters/azure-devops/azure-devops-client.ts).
+   - In `azure-devops-mcp-workers`, upstream Azure DevOps requests use server-managed credentials (`PERSONAL_ACCESS_TOKEN` or a dedicated server-held upstream OAuth token) strictly isolated inside [`AzureDevOpsClient`](../../src/infrastructure/adapters/azure-devops/azure-devops-client.ts).
 4. **Runtime Insufficient Scope (`403 Forbidden`)**:
    - When an authenticated token lacks required scopes for an operation, return **`403 Forbidden`** with:
 

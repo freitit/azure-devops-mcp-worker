@@ -1,20 +1,22 @@
 import type { ToolDispatcherService } from "../application/services/tool-dispatcher.service";
 import type { ToolRegistryService } from "../application/services/tool-registry.service";
 import type { McpWorkerEnvironment } from "../domain/models/environment.model";
+import { CANONICAL_MCP_ROUTE_PATH } from "./constants/mcp-protocol.constants";
 import type { HealthController } from "./controllers/health.controller";
 import type { McpProtocolController, McpRequestDispatchContext } from "./controllers/mcp-protocol.controller";
 import type { TelegramWebhookController } from "./controllers/telegram-webhook.controller";
 
 /**
  * @description Central presentation layer router coordinating public MCP Worker endpoints
- * (health check, branding assets, landing page, Telegram webhook) and OAuth-protected MCP `2026-07-28` endpoints.
+ * (health check, branding assets, landing page, Telegram webhook) and OAuth-protected dual-protocol MCP
+ * (`2026-07-28` and `2025-11-25`) endpoints.
  */
 export class Router {
   /**
    * @description Initializes a new Router instance with required driving controllers and application services.
    * @param healthController Controller for healthcheck, static branding assets, landing page, and CORS preflight.
    * @param telegramWebhookController Controller for handling Telegram HITL callbacks.
-   * @param mcpProtocolController Controller for strict MCP `2026-07-28` protocol handling at `/mcp`.
+   * @param mcpProtocolController Controller for dual-protocol stateless MCP (`2026-07-28` and `2025-11-25`) handling at `/mcp`.
    * @param toolDispatcher Service executing MCP tool calls.
    * @param toolRegistry Service providing MCP tool definitions catalog.
    */
@@ -75,7 +77,7 @@ export class Router {
   }
 
   /**
-   * @description Dispatches OAuth-authenticated MCP `2026-07-28` requests at `/mcp`
+   * @description Dispatches OAuth-authenticated dual-protocol MCP (`2026-07-28` and `2025-11-25`) requests at `/mcp`
    * after bearer token validation and step-up scope checks have succeeded.
    * @param request Incoming authenticated HTTP request targeting `/mcp`.
    * @param environment MCP Worker environment bindings.
@@ -85,7 +87,7 @@ export class Router {
   public async routeProtectedMcp(request: Request, environment: McpWorkerEnvironment, dispatchContext?: McpRequestDispatchContext): Promise<Response> {
     const requestUrl = new URL(request.url);
 
-    if (requestUrl.pathname === "/mcp") {
+    if (requestUrl.pathname === CANONICAL_MCP_ROUTE_PATH) {
       const enabledToolsets = environment.MCP_ENABLED_TOOLSETS ?? "repos,wit,core,pipelines";
       return this.mcpProtocolController.handleMcpRequest(request, environment, this.toolDispatcher, this.toolRegistry, enabledToolsets, dispatchContext);
     }

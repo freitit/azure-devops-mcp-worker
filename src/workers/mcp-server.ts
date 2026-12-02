@@ -9,6 +9,15 @@ import { AzureDevOpsClient } from "../infrastructure/adapters/azure-devops/azure
 import { D1ActionRepository } from "../infrastructure/adapters/persistence/d1-action.repository";
 import { TelegramClient } from "../infrastructure/adapters/telegram/telegram-client";
 import { verifySecretConstantTime } from "../infrastructure/security/constant-time.util";
+import {
+  CANONICAL_MCP_ROUTE_PATH,
+  HttpProtocolStatusCode,
+  JSON_RPC_VERSION,
+  JsonRpcProtocolErrorCode,
+  MAX_INSPECTED_JSON_RPC_BODY_BYTES,
+  MCP_PROTOCOL_ERROR_MESSAGES,
+  MCP_SERVER_NAME,
+} from "../presentation/constants/mcp-protocol.constants";
 import { HealthController } from "../presentation/controllers/health.controller";
 import { McpProtocolController } from "../presentation/controllers/mcp-protocol.controller";
 import { TelegramWebhookController } from "../presentation/controllers/telegram-webhook.controller";
@@ -18,16 +27,6 @@ import { Router } from "../presentation/router";
  * @description RFC 9728 Protected Resource Metadata path prefix served by `OAuthResourceServer`.
  */
 const PROTECTED_RESOURCE_METADATA_PREFIX = "/.well-known/oauth-protected-resource";
-
-/**
- * @description Canonical MCP HTTP endpoint path served by `OAuthResourceServer`.
- */
-const CANONICAL_MCP_PATH = "/mcp";
-
-/**
- * @description Maximum JSON-RPC request body size (4 MiB) inspected upstream before delegating to `createMcpHandler`.
- */
-const MAX_INSPECTED_BODY_BYTES = 4_194_304;
 
 /**
  * @description Default enabled toolsets string when `MCP_ENABLED_TOOLSETS` is omitted.
@@ -196,13 +195,13 @@ export function createMcpRouter(environment: McpWorkerEnvironment): Router {
  * @returns Configured `OAuthResourceServer` instance protecting `/mcp`.
  */
 export function createMcpResourceServer(environment: McpWorkerEnvironment, requestOrigin?: string): OAuthResourceServer<McpWorkerEnvironment, AuthenticatedUserProps> {
-  const canonicalResource = environment.MCP_RESOURCE_URL || (requestOrigin ? `${requestOrigin}${CANONICAL_MCP_PATH}` : `http://localhost:8787${CANONICAL_MCP_PATH}`);
+  const canonicalResource = environment.MCP_RESOURCE_URL || (requestOrigin ? `${requestOrigin}${CANONICAL_MCP_ROUTE_PATH}` : `http://localhost:8787${CANONICAL_MCP_ROUTE_PATH}`);
 
   return new OAuthResourceServer<McpWorkerEnvironment, AuthenticatedUserProps>({
     resourceMetadata: {
       resource: canonicalResource,
       authorization_servers: [environment.OAUTH_ISSUER],
-      resource_name: "Azure DevOps MCP",
+      resource_name: MCP_SERVER_NAME,
     },
     requiredScopes: ["mcp:read"],
     // Wrap RPC stub invocation in a closure so the Service Binding retains its `AUTH_SERVER` receiver.
@@ -220,7 +219,23 @@ export function createMcpResourceServer(environment: McpWorkerEnvironment, reque
         const contentTypeHeader = authenticatedRequest.headers.get("content-type");
 
         if (isPostMethod && isJsonContentType(contentTypeHeader)) {
-          parsedBody = await readBoundedJsonBody(authenticatedRequest, MAX_INSPECTED_BODY_BYTES);
+          parsedBody = await readBoundedJsonBody(authenticatedRequest, MAX_INSPECTED_JSON_RPC_BODY_BYTES);
+        }
+
+        // 2b. Reject JSON-RPC batch arrays on both MCP 2026-07-28 and 2025-11-25 to uphold spec compliance
+        // and prevent mutating tools/call entries inside a batch from bypassing step-up mcp:write scope checks.
+        if (Array.isArray(parsedBody)) {
+          return Response.json(
+            {
+              jsonrpc: JSON_RPC_VERSION,
+              id: null,
+              error: {
+                code: JsonRpcProtocolErrorCode.InvalidRequest,
+                message: MCP_PROTOCOL_ERROR_MESSAGES.JSON_RPC_BATCH_NOT_SUPPORTED,
+              },
+            },
+            { status: HttpProtocolStatusCode.BadRequest },
+          );
         }
 
         // 3. Enforce step-up `mcp:write` scope for mutating tools using ToolRegistryService as single source of truth.
@@ -234,7 +249,7 @@ export function createMcpResourceServer(environment: McpWorkerEnvironment, reque
           }
         }
 
-        // 4. Forward authenticated context, pre-parsed body, and AuthInfo into the strict MCP 2026-07-28 router.
+        // 4. Forward authenticated context, pre-parsed body, and AuthInfo into the dual-protocol stateless router.
         const authInfo = buildAuthInfo(resourceContext.auth, resourceContext.props);
         return createMcpRouter(workerEnvironment).routeProtectedMcp(authenticatedRequest, workerEnvironment, {
           authContext: {
@@ -299,8 +314,8 @@ async function dispatchPublicRoute(request: Request, requestUrl: URL, environmen
  */
 export default {
   /**
-   * @description Routes incoming HTTP requests to RFC 9728 metadata, strict MCP `2026-07-28` (`Origin` + `Host` +
-   * `OAuthResourceServer` + step-up scopes), or public health/branding/Telegram webhook endpoints.
+   * @description Routes incoming HTTP requests to RFC 9728 metadata, dual-protocol stateless MCP (`2026-07-28` and
+   * `2025-11-25` with `Origin` + `Host` + `OAuthResourceServer` + batch guard + step-up scopes), or public health/branding/Telegram webhook endpoints.
    * @param request Incoming standard Web API Request.
    * @param environment MCP Worker environment bindings and secrets.
    * @param executionContext Cloudflare Worker execution context.
@@ -310,7 +325,7 @@ export default {
     const requestUrl = new URL(request.url);
     const isProtectedResourceMetadataRequest = requestUrl.pathname === PROTECTED_RESOURCE_METADATA_PREFIX || requestUrl.pathname.startsWith(`${PROTECTED_RESOURCE_METADATA_PREFIX}/`);
 
-    if (requestUrl.pathname === CANONICAL_MCP_PATH) {
+    if (requestUrl.pathname === CANONICAL_MCP_ROUTE_PATH) {
       const mcpProtocolController = new McpProtocolController();
 
       // Enforce non-wildcard Origin guard before OAuthResourceServer so untrusted Origins on /mcp always fail with 403.

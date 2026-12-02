@@ -1,4 +1,4 @@
-# 01 — Protocol Core and Stateless Contract (`2026-07-28`)
+# 01 â€” Protocol Core and Stateless Contract (`2026-07-28`)
 
 This document defines the mandatory wire protocol, statelessness invariants, metadata envelope (`_meta`), discovery RPC (`server/discover`), version negotiation, error code registry, and extension negotiation rules for MCP `2026-07-28`.
 
@@ -104,13 +104,13 @@ A `_meta` key has an optional **prefix** and a **name**:
 
 Every client request carries protocol metadata in `params._meta`:
 
-| Key                                          | Type                 | Required      | Rule & Semantics                                                                                                                     |
-| -------------------------------------------- | -------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `io.modelcontextprotocol/protocolVersion`    | `string`             | **Yes**       | Requested revision; **MUST** equal `"2026-07-28"` for this server.                                                                   |
-| `io.modelcontextprotocol/clientCapabilities` | `ClientCapabilities` | **Yes**       | Client capabilities active for this single request.                                                                                  |
-| `io.modelcontextprotocol/clientInfo`         | `Implementation`     | No (`SHOULD`) | Self-reported `{ name, version }`. Display/logging/debug only — **MUST NOT** be trusted for security, auth, or behavioral branching. |
-| `progressToken`                              | `string \| number`   | No            | Opts this request into `notifications/progress` updates.                                                                             |
-| `traceparent`, `tracestate`, `baggage`       | `string`             | No            | Reserved OpenTelemetry W3C Trace Context / W3C Baggage propagation keys.                                                             |
+| Key                                          | Type                 | Required      | Rule & Semantics                                                                                                                       |
+| -------------------------------------------- | -------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `io.modelcontextprotocol/protocolVersion`    | `string`             | **Yes**       | Requested revision; **MUST** equal `"2026-07-28"` for this server.                                                                     |
+| `io.modelcontextprotocol/clientCapabilities` | `ClientCapabilities` | **Yes**       | Client capabilities active for this single request.                                                                                    |
+| `io.modelcontextprotocol/clientInfo`         | `Implementation`     | No (`SHOULD`) | Self-reported `{ name, version }`. Display/logging/debug only â€” **MUST NOT** be trusted for security, auth, or behavioral branching. |
+| `progressToken`                              | `string \| number`   | No            | Opts this request into `notifications/progress` updates.                                                                               |
+| `traceparent`, `tracestate`, `baggage`       | `string`             | No            | Reserved OpenTelemetry W3C Trace Context / W3C Baggage propagation keys.                                                               |
 
 > **Deprecation Note**: `io.modelcontextprotocol/logLevel` is part of the deprecated Logging feature (`SEP-2577`). New implementations **SHOULD NOT** adopt protocol logging; servers **MUST NOT** emit `notifications/message` if `logLevel` is absent.
 
@@ -218,7 +218,7 @@ Servers **MUST** implement `server/discover`. Clients **MAY** call it before oth
 | `-32601` | Method not found                  | `404`       | Unknown RPC method or method gated by unadvertised server capability                                               | `{ reason?: string }`                              |
 | `-32602` | Invalid params                    | `400`       | Missing required `_meta` fields, unknown tool name, invalid cursor, missing resource URI, invalid prompt/arguments | Optional diagnostic                                |
 | `-32603` | Internal error                    | `500`       | Unexpected unhandled server failure                                                                                | Optional diagnostic                                |
-| `-32020` | `HeaderMismatch`                  | `400`       | Missing/invalid standard or `Mcp-Param-*` HTTP headers, or header–body mismatch                                    | Optional diagnostic                                |
+| `-32020` | `HeaderMismatch`                  | `400`       | Missing/invalid standard or `Mcp-Param-*` HTTP headers, or headerâ€“body mismatch                                  | Optional diagnostic                                |
 | `-32021` | `MissingRequiredClientCapability` | `400`       | Request requires a capability not declared in `io.modelcontextprotocol/clientCapabilities`                         | `{ requiredCapabilities: ClientCapabilities }`     |
 | `-32022` | `UnsupportedProtocolVersion`      | `400`       | Requested `protocolVersion` is not `"2026-07-28"`                                                                  | `{ supported: ["2026-07-28"], requested: string }` |
 
@@ -227,8 +227,8 @@ Servers **MUST** implement `server/discover`. Clients **MAY** call it before oth
 - **`-32000` to `-32019` (Legacy Sub-Range)**: **MUST NOT** allocate or emit codes in this range.
 - **`-32020` to `-32099` (MCP Spec Reserved)**: Reserved exclusively for MCP specification error codes (`-32020`, `-32021`, `-32022`). Implementations **MUST NOT** invent custom codes in this range.
 - **Retired Codes**:
-  - `-32002` (legacy Resource Not Found) **MUST NOT** be emitted — use `-32602`.
-  - `-32042` (legacy `2025-11-25` URL Elicitation Required) **MUST NOT** be emitted — use MRTR `InputRequiredResult`.
+  - `-32002` (legacy Resource Not Found) **MUST NOT** be emitted â€” use `-32602`.
+  - `-32042` (legacy `2025-11-25` URL Elicitation Required) **MUST NOT** be emitted â€” use MRTR `InputRequiredResult`.
 - **Custom Application Codes**: If ever needed outside tool execution `isError: true`, allocate **outside** `-32768` to `-32000`.
 
 ---
