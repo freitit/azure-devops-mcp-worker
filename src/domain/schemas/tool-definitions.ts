@@ -1,11 +1,15 @@
-import type { McpToolDefinition } from "../models/mcp-tool.model";
+import { McpToolAvailabilityPolicy, SkillFallbackToolName } from "../constants/mcp-tool.constants";
+import { SKILL_ENTRY_FILE_NAME } from "../constants/skill.constants";
+import type { McpToolDefinition, McpToolFilterContext } from "../models/mcp-tool.model";
 
 /**
- * @description Catalog of MCP Tool definitions filtered by enabled toolsets and sorted deterministically by tool name.
+ * @description Catalog of MCP Tool definitions filtered by enabled toolsets and capability/protocol context,
+ * sorted deterministically by tool name.
  * @param enabledToolsets Comma-separated list of enabled toolsets (e.g., 'repos,wit,core,pipelines' or 'all').
+ * @param filterContext Optional capability/protocol filter controlling fallback skill tools (defaults to including them).
  * @returns Deterministically sorted array of active MCP tool definitions conforming to the Model Context Protocol.
  */
-export function getToolDefinitions(enabledToolsets: string): McpToolDefinition[] {
+export function getToolDefinitions(enabledToolsets: string, filterContext: McpToolFilterContext = { includeSkillFallbackTools: true }): McpToolDefinition[] {
   const enabledToolsetNames = enabledToolsets.split(",").map((toolsetName) => toolsetName.trim().toLowerCase());
   const isToolsetEnabled = (toolsetName: string): boolean => enabledToolsetNames.includes("all") || enabledToolsetNames.includes(toolsetName);
 
@@ -399,6 +403,64 @@ export function getToolDefinitions(enabledToolsets: string): McpToolDefinition[]
     },
   });
 
+  // Fallback skill discovery and retrieval tools for legacy clients and 2026-07-28 clients without native SEP-2640 Skills support
+  registeredTools.push(
+    {
+      name: SkillFallbackToolName.SkillList,
+      title: "List Available Skills",
+      description:
+        "List enabled workflow skills (playbooks, review checklists, and procedural guides) available on this MCP server, returning each skill's slug, name, description, and supporting file paths. Call skill_read to load full skill instructions on demand.",
+      requiredScope: "mcp:read",
+      availabilityPolicy: McpToolAvailabilityPolicy.SkillsFallbackOnly,
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {},
+      },
+    },
+    {
+      name: SkillFallbackToolName.SkillRead,
+      title: "Read Skill Instructions or Reference File",
+      description: `Read the full Markdown instructions (${SKILL_ENTRY_FILE_NAME}) or a supporting reference file for an enabled skill. Supply either 'slug' (with optional 'path', defaulting to '${SKILL_ENTRY_FILE_NAME}') or a canonical 'uri' (e.g., 'skill://<slug>/${SKILL_ENTRY_FILE_NAME}').`,
+      requiredScope: "mcp:read",
+      availabilityPolicy: McpToolAvailabilityPolicy.SkillsFallbackOnly,
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          slug: {
+            type: "string",
+            description: "Skill slug returned by skill_list (e.g., 'azure-devops-pr-reviewer'). Required unless 'uri' is provided.",
+          },
+          path: {
+            type: "string",
+            description: `Optional relative POSIX file path inside the skill folder (defaults to '${SKILL_ENTRY_FILE_NAME}', e.g., 'references/review-checklist.md'). Used together with 'slug'.`,
+          },
+          uri: {
+            type: "string",
+            description: `Optional canonical skill resource URI (e.g., 'skill://azure-devops-pr-reviewer/${SKILL_ENTRY_FILE_NAME}'). Alternative to 'slug' and 'path'.`,
+          },
+        },
+      },
+    },
+  );
+
+  const visibleTools = filterContext.includeSkillFallbackTools
+    ? registeredTools
+    : registeredTools.filter((toolDefinition) => toolDefinition.availabilityPolicy !== McpToolAvailabilityPolicy.SkillsFallbackOnly);
+
   // Sort deterministically so tools/list ordering is invariant across toolset combinations and runtimes.
-  return registeredTools.sort((firstTool, secondTool) => firstTool.name.localeCompare(secondTool.name, "en"));
+  return visibleTools.sort((firstTool, secondTool) => firstTool.name.localeCompare(secondTool.name, "en"));
 }

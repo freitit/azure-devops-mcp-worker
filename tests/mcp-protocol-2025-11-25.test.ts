@@ -247,7 +247,7 @@ describe("MCP 2025-11-25 Protocol, Stateless Transport, OIDC Discovery & Dual-Pr
   });
 
   describe("Tools & Schema Compatibility (2025-11-25)", () => {
-    it("tools/list returns all 14 sorted tools without resultType and respects MCP_ENABLED_TOOLSETS", async () => {
+    it("tools/list returns all 16 sorted tools (including skill_list and skill_read) without resultType and respects MCP_ENABLED_TOOLSETS", async () => {
       const { executionContext } = createMockExecutionContext();
 
       const listResponse = await mcpServerWorker.fetch(
@@ -265,9 +265,11 @@ describe("MCP 2025-11-25 Protocol, Stateless Transport, OIDC Discovery & Dual-Pr
       expect(listPayload.result?.resultType).toBeUndefined();
 
       const listedTools = listPayload.result?.tools as Array<Record<string, unknown>>;
-      expect(listedTools).toHaveLength(14);
+      expect(listedTools).toHaveLength(16);
       const toolNames = listedTools.map((tool) => String(tool.name));
       expect(toolNames).toEqual([...toolNames].sort((leftName, rightName) => leftName.localeCompare(rightName, "en")));
+      expect(toolNames).toContain("skill_list");
+      expect(toolNames).toContain("skill_read");
 
       for (const tool of listedTools) {
         expect(typeof tool.title).toBe("string");
@@ -294,7 +296,7 @@ describe("MCP 2025-11-25 Protocol, Stateless Transport, OIDC Discovery & Dual-Pr
       expect(filteredResponse.status).toBe(200);
       const filteredPayload = await parseMcpResponseBody(filteredResponse);
       const filteredTools = filteredPayload.result?.tools as Array<Record<string, unknown>>;
-      expect(filteredTools.map((tool) => tool.name)).toEqual(["action_get_status", "core_list_project_teams", "core_list_projects"]);
+      expect(filteredTools.map((tool) => tool.name)).toEqual(["action_get_status", "core_list_project_teams", "core_list_projects", "skill_list", "skill_read"]);
     });
 
     it("tools/call succeeds without Mcp-Method, Mcp-Name, or Mcp-Param-project headers and applies Spotlight wrapping", async () => {
