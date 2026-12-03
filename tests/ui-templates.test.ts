@@ -1,13 +1,20 @@
 import type { AuthorizationError, ConsentDescription, OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { SkillManagementService } from "../src/application/services/skill-management.service";
+import type { ToolDispatcherService } from "../src/application/services/tool-dispatcher.service";
+import type { ToolRegistryService } from "../src/application/services/tool-registry.service";
 import type { ICloudflareAccessVerifier } from "../src/domain/contracts/cloudflare-access-verifier.contract";
 import type { AuthWorkerEnvironment, McpWorkerEnvironment } from "../src/domain/models/environment.model";
+import { UI_FONT_CACHE_CONTROL_HEADER, UI_FONT_FILENAMES, UI_FONT_MIME_TYPE, UI_FONT_ROUTE_PREFIX } from "../src/presentation/constants/font-assets.constants";
 import { UI_THEME_NAMES, UI_THEME_STORAGE_KEY } from "../src/presentation/constants/ui-template.constants";
 import { HealthController } from "../src/presentation/controllers/health.controller";
+import type { McpProtocolController } from "../src/presentation/controllers/mcp-protocol.controller";
 import type { OAuthAuthorizeController } from "../src/presentation/controllers/oauth-authorize.controller";
 import { SkillAdminController } from "../src/presentation/controllers/skill-admin.controller";
+import type { TelegramWebhookController } from "../src/presentation/controllers/telegram-webhook.controller";
+import { Router } from "../src/presentation/router";
 import { applyTemplateReplacements, replaceTemplateToken, serializeSafeInlineJson } from "../src/presentation/ui/template-renderer.util";
+import { createAuthWorkerEnvironment, createMockExecutionContext, loadAuthServerEntrypoint } from "./helpers/cloudflare-test-harness";
 import { installCloudflareWorkersRuntimeShim } from "./helpers/cloudflare-workers-shim";
 
 vi.mock("cloudflare:workers", async () => {
@@ -236,6 +243,7 @@ describe("Unified Vue 3 + DaisyUI Templates & Renderer Utilities", () => {
 
     expect(adminResponse.status).toBe(200);
     expect(adminResponse.headers.get("Content-Security-Policy")).toContain("default-src 'none'");
+    expect(adminResponse.headers.get("Content-Security-Policy")).toContain("font-src 'self'");
 
     const adminHtml = await adminResponse.text();
     expect(adminHtml).not.toMatch(UNRESOLVED_TOKEN_PATTERN);
@@ -263,5 +271,43 @@ describe("Unified Vue 3 + DaisyUI Templates & Renderer Utilities", () => {
     expect(deniedHtml).toContain("Skills Admin Access Denied (403)");
     expect(deniedHtml).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
     expect(deniedHtml).toContain("data-theme-toggle");
+  });
+
+  it("HealthController, Router, and AuthServerEntrypoint serve self-hosted WOFF2 fonts with immutable caching and reject unknown or traversal paths", async () => {
+    const controller = new HealthController();
+    const expectedMagicBytes = new Uint8Array([0x77, 0x4f, 0x46, 0x32]); // "wOF2"
+
+    for (const fontFilename of Object.values(UI_FONT_FILENAMES)) {
+      const fontResponse = controller.handleFontAsset(`${UI_FONT_ROUTE_PREFIX}${fontFilename}`);
+      expect(fontResponse.status).toBe(200);
+      expect(fontResponse.headers.get("Content-Type")).toBe(UI_FONT_MIME_TYPE);
+      expect(fontResponse.headers.get("Cache-Control")).toBe(UI_FONT_CACHE_CONTROL_HEADER);
+
+      const fontBytes = new Uint8Array(await fontResponse.arrayBuffer());
+      expect(fontBytes.byteLength).toBeGreaterThan(1000);
+      expect(fontBytes.subarray(0, 4)).toEqual(expectedMagicBytes);
+    }
+
+    expect(controller.handleFontAsset(`${UI_FONT_ROUTE_PREFIX}unknown-font.woff2`).status).toBe(404);
+    expect(controller.handleFontAsset(`${UI_FONT_ROUTE_PREFIX}../secret.woff2`).status).toBe(404);
+    expect(controller.handleFontAsset(`${UI_FONT_ROUTE_PREFIX}`).status).toBe(404);
+
+    // Verify MCP Worker Router serves fonts via routePublic
+    const router = new Router(controller, {} as TelegramWebhookController, {} as McpProtocolController, {} as ToolDispatcherService, {} as ToolRegistryService);
+    const routerFontResponse = await router.routePublic(
+      new Request(`https://mcp.example.com${UI_FONT_ROUTE_PREFIX}${UI_FONT_FILENAMES.JETBRAINS_MONO_LATIN_WEIGHT}`, { method: "GET" }),
+      {} as McpWorkerEnvironment,
+    );
+    expect(routerFontResponse.status).toBe(200);
+    expect(routerFontResponse.headers.get("Content-Type")).toBe(UI_FONT_MIME_TYPE);
+    expect(new Uint8Array(await routerFontResponse.arrayBuffer()).subarray(0, 4)).toEqual(expectedMagicBytes);
+
+    // Verify Auth Worker Entrypoint serves fonts directly
+    const AuthServerEntrypointClass = await loadAuthServerEntrypoint();
+    const authEntrypoint = new AuthServerEntrypointClass(createMockExecutionContext().executionContext, createAuthWorkerEnvironment());
+    const authFontResponse = await authEntrypoint.fetch(new Request(`https://auth.example.com${UI_FONT_ROUTE_PREFIX}${UI_FONT_FILENAMES.IBM_PLEX_SANS_LATIN_400}`, { method: "GET" }));
+    expect(authFontResponse.status).toBe(200);
+    expect(authFontResponse.headers.get("Content-Type")).toBe(UI_FONT_MIME_TYPE);
+    expect(new Uint8Array(await authFontResponse.arrayBuffer()).subarray(0, 4)).toEqual(expectedMagicBytes);
   });
 });

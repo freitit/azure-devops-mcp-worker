@@ -3,12 +3,12 @@
  */
 export const UI_THEME_NAMES = {
   /**
-   * @description High-contrast dark slate theme.
+   * @description High-contrast Carbon Graphite dark theme.
    */
   DARK: "mcp-dark",
 
   /**
-   * @description High-contrast light slate theme.
+   * @description Warm Alabaster Paper light theme.
    */
   LIGHT: "mcp-light",
 } as const;

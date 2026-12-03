@@ -23,11 +23,11 @@ defineProps<ScopeCheckboxItemProps>();
 </script>
 
 <template>
-  <label class="scope-item flex items-start gap-3 p-3 rounded-xl bg-base-100/80 border border-base-300 hover:border-primary/60 transition-colors cursor-pointer">
-    <input type="checkbox" name="scope" :value="scopeValue" :checked="isChecked" class="checkbox checkbox-primary checkbox-sm mt-0.5 shrink-0" />
-    <span class="text-xs sm:text-sm text-base-content leading-snug">
-      <code class="px-1.5 py-0.5 rounded bg-base-300/70 text-secondary font-mono text-xs font-semibold">{{ scopeValue }}</code>
-      <span class="text-base-content/80"> — {{ scopeDescription }}</span>
+  <label class="scope-item hover-row flex items-start gap-3 px-3.5 py-3 cursor-pointer">
+    <input type="checkbox" name="scope" :value="scopeValue" :checked="isChecked" class="checkbox checkbox-primary checkbox-xs mt-0.5 shrink-0" />
+    <span class="text-xs sm:text-[13px] text-base-content leading-snug">
+      <code class="px-1.5 py-0.5 rounded bg-base-200 border border-base-300 text-base-content font-mono text-[11px] font-medium">{{ scopeValue }}</code>
+      <span class="text-base-content/75"> — {{ scopeDescription }}</span>
     </span>
   </label>
 </template>

@@ -2,6 +2,7 @@ import type { SkillManagementService } from "../application/services/skill-manag
 import type { ToolDispatcherService } from "../application/services/tool-dispatcher.service";
 import type { ToolRegistryService } from "../application/services/tool-registry.service";
 import type { McpWorkerEnvironment } from "../domain/models/environment.model";
+import { UI_FONT_ROUTE_PREFIX } from "./constants/font-assets.constants";
 import { CANONICAL_MCP_ROUTE_PATH } from "./constants/mcp-protocol.constants";
 import type { HealthController } from "./controllers/health.controller";
 import type { McpProtocolController, McpRequestDispatchContext } from "./controllers/mcp-protocol.controller";
@@ -68,6 +69,10 @@ export class Router {
 
     if (requestUrl.pathname === "/logo.jpg" || requestUrl.pathname === "/logo.jpeg" || requestUrl.pathname === "/icon.jpg" || requestUrl.pathname === "/icon.jpeg") {
       return this.healthController.handleJpegLogo();
+    }
+
+    if (request.method === "GET" && requestUrl.pathname.startsWith(UI_FONT_ROUTE_PREFIX)) {
+      return this.healthController.handleFontAsset(requestUrl.pathname);
     }
 
     // 3. Browser landing page / link preview discovery

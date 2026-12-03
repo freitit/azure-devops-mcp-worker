@@ -34,20 +34,18 @@ const emit = defineEmits<{
 
 <template>
   <dialog :class="['modal', targetSkill ? 'modal-open' : '']" :open="Boolean(targetSkill)" aria-labelledby="confirm-delete-title">
-    <div class="modal-box bg-base-200 border border-base-300 max-w-md space-y-4">
-      <div class="flex items-center gap-3">
-        <div class="size-10 rounded-full bg-error/15 text-error flex items-center justify-center shrink-0">
-          <AlertTriangle class="size-5" aria-hidden="true" />
+    <div class="modal-box workbench-modal-box bg-base-200 border border-base-300 rounded-lg max-w-md p-5 space-y-4 shadow-xl">
+      <div class="space-y-1">
+        <div class="flex items-center gap-2">
+          <AlertTriangle class="size-4 text-error shrink-0" aria-hidden="true" />
+          <h3 id="confirm-delete-title" class="text-base font-semibold tracking-tight text-base-content m-0">Delete Skill from D1?</h3>
         </div>
-        <div>
-          <h3 id="confirm-delete-title" class="text-base font-bold text-base-content m-0">Delete Skill from D1?</h3>
-          <p class="text-xs text-base-content/65 m-0">This action permanently removes all stored files and prompts.</p>
-        </div>
+        <p class="text-xs text-base-content/60 m-0">This action permanently removes all stored files and prompts.</p>
       </div>
 
       <p v-if="targetSkill" class="text-sm text-base-content/85 leading-relaxed m-0">
         Are you sure you want to delete
-        <code class="px-1.5 py-0.5 rounded bg-base-300 text-error font-mono text-xs font-semibold">{{ targetSkill.slug }}</code>
+        <code class="px-1.5 py-0.5 rounded bg-base-100 border border-base-300 text-error font-mono text-xs font-medium">{{ targetSkill.slug }}</code>
         (<span class="font-medium">{{ targetSkill.name }}</span
         >)? Active MCP clients will immediately lose access to it.
       </p>

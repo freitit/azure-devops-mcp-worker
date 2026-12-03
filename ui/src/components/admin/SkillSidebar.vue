@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { FileCode2, FileUp, FolderPlus, Pencil, Plus, Search, Sparkles, Terminal, Trash2 } from "lucide-vue-next";
+import { FileCode2, FileUp, FolderPlus, Plus, Search, Trash2 } from "lucide-vue-next";
 import { SKILL_FILTER_TABS, type SkillFilterTab } from "../../constants/ui.constants";
 import type { AdminSkillSummary } from "../../types/skills-admin.types";
 
@@ -127,12 +127,12 @@ function handleMarkdownFilesSelected(changeEvent: Event): void {
 </script>
 
 <template>
-  <aside class="card bg-base-200 border border-base-300 shadow-lg h-fit">
-    <div class="card-body p-4 sm:p-5 gap-4">
+  <aside class="bg-base-200/50 border-b lg:border-b-0 lg:border-r border-base-300 flex flex-col lg:min-h-[calc(100vh-3.25rem)]">
+    <div class="p-4 space-y-3 border-b border-base-300">
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-2">
-          <h2 class="text-sm font-bold uppercase tracking-wide text-base-content/90 m-0">Installed Skills</h2>
-          <span class="badge badge-sm badge-ghost font-mono">{{ skills.length }}</span>
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-base-content/60 m-0">Installed Skills</h2>
+          <span class="font-mono tabular-nums text-xs text-base-content/55">{{ skills.length }}</span>
         </div>
         <button id="newSkillBtn" type="button" class="btn btn-primary btn-xs gap-1 cursor-pointer" @click="emit('createNew')">
           <Plus class="size-3.5" aria-hidden="true" />
@@ -140,106 +140,131 @@ function handleMarkdownFilesSelected(changeEvent: Event): void {
         </button>
       </div>
 
-      <div class="grid grid-cols-2 gap-2">
-        <button id="importBundleBtn" type="button" class="btn btn-outline btn-xs gap-1.5 cursor-pointer" @click="triggerBundleFilePicker">
-          <FileUp class="size-3.5" aria-hidden="true" />
-          <span>Import JSON</span>
-        </button>
-        <button id="uploadFilesBtn" type="button" class="btn btn-outline btn-xs gap-1.5 cursor-pointer" @click="triggerMarkdownFilesPicker">
-          <FolderPlus class="size-3.5" aria-hidden="true" />
-          <span>Upload .md</span>
-        </button>
-        <input id="bundleFileInput" ref="bundleFileInputReference" type="file" accept=".json" hidden @change="handleBundleFileSelected" />
-        <input id="markdownFilesInput" ref="markdownFilesInputReference" type="file" multiple accept=".md,.txt,.json" hidden @change="handleMarkdownFilesSelected" />
-      </div>
-
-      <label class="input input-sm input-bordered bg-base-100 flex items-center gap-2 w-full">
-        <Search class="size-3.5 text-base-content/50 shrink-0" aria-hidden="true" />
-        <input v-model="searchQuery" type="search" class="grow text-xs" placeholder="Filter by slug, name, or prompt..." aria-label="Filter installed skills" />
+      <label for="skillsFilterInput" class="input input-xs h-8 input-bordered bg-base-100 flex items-center gap-2 w-full">
+        <Search class="size-3.5 text-base-content/45 shrink-0" aria-hidden="true" />
+        <input
+          id="skillsFilterInput"
+          name="skillsFilter"
+          v-model="searchQuery"
+          type="search"
+          class="grow text-xs"
+          placeholder="Filter by slug, name, or prompt..."
+          aria-label="Filter installed skills" />
       </label>
 
-      <div role="tablist" class="tabs tabs-box tabs-xs bg-base-100 p-1">
-        <button type="button" role="tab" :class="['tab flex-1 cursor-pointer', activeFilterTab === SKILL_FILTER_TABS.ALL ? 'tab-active' : '']" @click="activeFilterTab = SKILL_FILTER_TABS.ALL">
+      <div role="tablist" class="grid grid-cols-3 border-b border-base-300 -mx-4 px-4 -mb-4">
+        <button
+          type="button"
+          role="tab"
+          :class="[
+            'py-2 text-xs text-center border-b-2 transition-colors cursor-pointer tabular-nums',
+            activeFilterTab === SKILL_FILTER_TABS.ALL ? 'border-primary text-base-content font-medium' : 'border-transparent text-base-content/55 hover:text-base-content/85',
+          ]"
+          @click="activeFilterTab = SKILL_FILTER_TABS.ALL">
           All ({{ skills.length }})
         </button>
-        <button type="button" role="tab" :class="['tab flex-1 cursor-pointer', activeFilterTab === SKILL_FILTER_TABS.ENABLED ? 'tab-active' : '']" @click="activeFilterTab = SKILL_FILTER_TABS.ENABLED">
+        <button
+          type="button"
+          role="tab"
+          :class="[
+            'py-2 text-xs text-center border-b-2 transition-colors cursor-pointer',
+            activeFilterTab === SKILL_FILTER_TABS.ENABLED ? 'border-primary text-base-content font-medium' : 'border-transparent text-base-content/55 hover:text-base-content/85',
+          ]"
+          @click="activeFilterTab = SKILL_FILTER_TABS.ENABLED">
           Enabled
         </button>
         <button
           type="button"
           role="tab"
-          :class="['tab flex-1 cursor-pointer', activeFilterTab === SKILL_FILTER_TABS.DISABLED ? 'tab-active' : '']"
+          :class="[
+            'py-2 text-xs text-center border-b-2 transition-colors cursor-pointer',
+            activeFilterTab === SKILL_FILTER_TABS.DISABLED ? 'border-primary text-base-content font-medium' : 'border-transparent text-base-content/55 hover:text-base-content/85',
+          ]"
           @click="activeFilterTab = SKILL_FILTER_TABS.DISABLED">
           Disabled
         </button>
       </div>
+    </div>
 
-      <div v-if="isLoading" class="space-y-3" aria-busy="true">
-        <div v-for="placeholderIndex in 3" :key="placeholderIndex" class="skeleton h-24 w-full rounded-xl"></div>
-      </div>
+    <div v-if="isLoading" class="p-4 space-y-2.5 flex-1" aria-busy="true">
+      <div v-for="placeholderIndex in 3" :key="placeholderIndex" class="skeleton h-20 w-full rounded-md"></div>
+    </div>
 
-      <div v-else-if="filteredSkills.length === 0" class="rounded-xl bg-base-100/70 border border-dashed border-base-300 p-6 text-center space-y-2">
-        <Sparkles class="size-7 mx-auto text-secondary/70" aria-hidden="true" />
-        <p class="text-xs font-semibold text-base-content/80 m-0">
-          {{ skills.length === 0 ? "No dynamic skills stored in D1 yet" : "No skills match your filter" }}
-        </p>
-        <p class="text-xs text-base-content/60 m-0">
-          {{ skills.length === 0 ? "Click 'New Skill' or 'Import JSON' to publish your first skill." : "Try clearing your search query or switching tabs." }}
-        </p>
-      </div>
+    <div v-else-if="filteredSkills.length === 0" class="p-6 text-center space-y-2 flex-1 flex flex-col items-center justify-center">
+      <FileCode2 class="size-6 text-base-content/35" aria-hidden="true" />
+      <p class="text-xs font-medium text-base-content/80 m-0">
+        {{ skills.length === 0 ? "No dynamic skills stored in D1 yet" : "No skills match your filter" }}
+      </p>
+      <p class="text-xs text-base-content/55 m-0 max-w-60">
+        {{ skills.length === 0 ? "Click 'New Skill' or 'Import JSON' to publish your first skill." : "Try clearing your search query or switching tabs." }}
+      </p>
+    </div>
 
-      <div v-else id="skillsList" class="space-y-2.5 max-h-[65vh] overflow-y-auto pr-0.5">
-        <article
-          v-for="skillItem in filteredSkills"
-          :key="skillItem.slug"
-          :class="[
-            'rounded-xl bg-base-100 border p-3.5 transition-all space-y-2.5',
-            skillItem.slug === activeSlug ? 'border-secondary ring-1 ring-secondary/40' : 'border-base-300 hover:border-base-content/30',
-          ]">
+    <div v-else id="skillsList" class="flex-1 divide-y divide-base-300 lg:overflow-y-auto lg:max-h-[calc(100vh-14.5rem)]">
+      <article
+        v-for="skillItem in filteredSkills"
+        :key="skillItem.slug"
+        :class="['relative border-l-2 transition-colors', skillItem.slug === activeSlug ? 'border-l-primary bg-base-200' : 'border-l-transparent hover-row']">
+        <div class="px-4 py-3 space-y-1.5">
           <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0">
-              <h3 class="text-sm font-semibold text-base-content truncate m-0">{{ skillItem.name }}</h3>
-              <div class="text-[11px] font-mono text-secondary truncate mt-0.5">skill://{{ skillItem.slug }}/SKILL.md</div>
+            <button
+              type="button"
+              class="min-w-0 flex-1 text-left cursor-pointer focus-visible:outline-none group"
+              :aria-current="skillItem.slug === activeSlug ? 'true' : undefined"
+              @click="emit('selectSkill', skillItem.slug)">
+              <div class="flex items-center gap-2 min-w-0">
+                <span :class="['size-1.5 rounded-full shrink-0', skillItem.enabled ? 'bg-success' : 'bg-base-content/30']" aria-hidden="true"></span>
+                <h3 class="text-[13px] font-semibold text-base-content truncate m-0 group-hover:text-primary transition-colors">{{ skillItem.name }}</h3>
+              </div>
+              <div class="text-[11px] font-mono text-base-content/55 truncate mt-0.5 pl-3.5">skill://{{ skillItem.slug }}/SKILL.md</div>
+            </button>
+
+            <div class="flex items-center gap-1 shrink-0 pt-0.5">
+              <label class="flex items-center cursor-pointer" :title="skillItem.enabled ? 'Disable skill on /mcp' : 'Enable skill on /mcp'" @click.stop>
+                <input
+                  :id="`toggleSkill-${skillItem.slug}`"
+                  :name="`toggleSkill-${skillItem.slug}`"
+                  type="checkbox"
+                  class="toggle toggle-success toggle-xs"
+                  :checked="skillItem.enabled"
+                  :disabled="togglingSlug === skillItem.slug"
+                  :aria-label="`Toggle ${skillItem.slug} enabled state`"
+                  @change="emit('toggleSkillEnabled', skillItem)" />
+              </label>
+              <button
+                type="button"
+                class="btn btn-ghost btn-xs btn-square size-6 min-h-0 text-base-content/45 hover:text-error cursor-pointer"
+                :aria-label="`Delete ${skillItem.slug}`"
+                title="Delete skill"
+                @click.stop="emit('requestDeleteSkill', skillItem)">
+                <Trash2 class="size-3.5" aria-hidden="true" />
+              </button>
             </div>
-            <label class="flex items-center gap-1.5 cursor-pointer shrink-0" :title="skillItem.enabled ? 'Disable skill on /mcp' : 'Enable skill on /mcp'">
-              <input
-                type="checkbox"
-                class="toggle toggle-success toggle-xs"
-                :checked="skillItem.enabled"
-                :disabled="togglingSlug === skillItem.slug"
-                :aria-label="`Toggle ${skillItem.slug} enabled state`"
-                @change="emit('toggleSkillEnabled', skillItem)" />
-            </label>
           </div>
 
-          <p class="text-xs text-base-content/75 line-clamp-2 m-0 leading-relaxed">{{ skillItem.description }}</p>
+          <button type="button" class="w-full text-left cursor-pointer pl-3.5 block focus-visible:outline-none" @click="emit('selectSkill', skillItem.slug)">
+            <p class="text-xs text-base-content/65 line-clamp-2 m-0 leading-snug">{{ skillItem.description }}</p>
+            <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1.5 text-[11px] font-mono tabular-nums text-base-content/50">
+              <span>{{ skillItem.files.length }} file{{ skillItem.files.length === 1 ? "" : "s" }}</span>
+              <span v-if="skillItem.promptName" aria-hidden="true">·</span>
+              <span v-if="skillItem.promptName" class="text-base-content/70">/{{ skillItem.promptName }}</span>
+            </div>
+          </button>
+        </div>
+      </article>
+    </div>
 
-          <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span :class="['badge badge-xs font-medium', skillItem.enabled ? 'badge-success badge-soft' : 'badge-ghost']">
-              {{ skillItem.enabled ? "Enabled" : "Disabled" }}
-            </span>
-            <span class="badge badge-xs badge-ghost gap-1 font-mono">
-              <FileCode2 class="size-3" aria-hidden="true" />
-              {{ skillItem.files.length }} file{{ skillItem.files.length === 1 ? "" : "s" }}
-            </span>
-            <span v-if="skillItem.promptName" class="badge badge-xs badge-info badge-soft gap-1 font-mono">
-              <Terminal class="size-3" aria-hidden="true" />
-              /{{ skillItem.promptName }}
-            </span>
-          </div>
-
-          <div class="flex items-center gap-2 pt-1">
-            <button type="button" class="btn btn-xs btn-soft flex-1 gap-1 cursor-pointer" @click="emit('selectSkill', skillItem.slug)">
-              <Pencil class="size-3" aria-hidden="true" />
-              <span>Edit</span>
-            </button>
-            <button type="button" class="btn btn-xs btn-error btn-soft gap-1 cursor-pointer" :aria-label="`Delete ${skillItem.slug}`" @click="emit('requestDeleteSkill', skillItem)">
-              <Trash2 class="size-3" aria-hidden="true" />
-              <span>Delete</span>
-            </button>
-          </div>
-        </article>
-      </div>
+    <div class="p-3 border-t border-base-300 bg-base-200/40 grid grid-cols-2 gap-2">
+      <button id="importBundleBtn" type="button" class="btn btn-outline btn-xs border-base-300 gap-1.5 cursor-pointer" @click="triggerBundleFilePicker">
+        <FileUp class="size-3.5" aria-hidden="true" />
+        <span>Import JSON</span>
+      </button>
+      <button id="uploadFilesBtn" type="button" class="btn btn-outline btn-xs border-base-300 gap-1.5 cursor-pointer" @click="triggerMarkdownFilesPicker">
+        <FolderPlus class="size-3.5" aria-hidden="true" />
+        <span>Upload .md</span>
+      </button>
+      <input id="bundleFileInput" ref="bundleFileInputReference" type="file" accept=".json" hidden @change="handleBundleFileSelected" />
+      <input id="markdownFilesInput" ref="markdownFilesInputReference" type="file" multiple accept=".md,.txt,.json" hidden @change="handleMarkdownFilesSelected" />
     </div>
   </aside>
 </template>

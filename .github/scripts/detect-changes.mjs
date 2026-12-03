@@ -62,9 +62,11 @@ const SHARED_DEPLOY_PATTERNS = [
   /^src\/infrastructure\/security\/index\.ts$/,
   /^src\/presentation\/index\.ts$/,
   /^src\/presentation\/assets\/logo\.constant\.ts$/,
+  /^src\/presentation\/constants\/font-assets\.constants\.ts$/,
   /^src\/presentation\/constants\/ui-template\.constants\.ts$/,
   /^src\/presentation\/controllers\/health\.controller\.ts$/,
   /^src\/presentation\/controllers\/index\.ts$/,
+  /^src\/presentation\/ui\/generated\/font-assets\.generated\.ts$/,
   /^src\/presentation\/ui\/template-renderer\.util\.ts$/,
 ];
 

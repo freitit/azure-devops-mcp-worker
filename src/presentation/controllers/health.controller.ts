@@ -1,11 +1,13 @@
 import { escapeHtml } from "../../domain/services/html.util";
 import { LOGO_JPEG_BASE64, LOGO_PNG_BASE64 } from "../assets/logo.constant";
+import { UI_FONT_CACHE_CONTROL_HEADER, UI_FONT_MIME_TYPE, UI_FONT_ROUTE_PREFIX } from "../constants/font-assets.constants";
 import { UI_TEMPLATE_TOKENS } from "../constants/ui-template.constants";
+import { UI_FONT_ASSETS_BASE64 } from "../ui/generated/font-assets.generated";
 import { LANDING_PAGE_STATIC_HTML_TEMPLATE } from "../ui/generated/landing-static.generated";
 import { applyTemplateReplacements } from "../ui/template-renderer.util";
 
 /**
- * @description Controller handling health checks, logo asset delivery, landing page, and CORS preflight negotiation.
+ * @description Controller handling health checks, logo asset delivery, self-hosted web font delivery, landing page, and CORS preflight negotiation.
  */
 export class HealthController {
   /**
@@ -17,6 +19,11 @@ export class HealthController {
    * @description Cached raw byte array representation of the PNG logo to avoid repeated base64 decoding.
    */
   private cachedPngLogoBytes: Uint8Array | null = null;
+
+  /**
+   * @description Per-filename cache of decoded WOFF2 font byte arrays to avoid repeated base64 decoding.
+   */
+  private readonly cachedFontAssetBytes: Map<string, Uint8Array> = new Map<string, Uint8Array>();
 
   /**
    * @description Handles HTTP OPTIONS requests for Cross-Origin Resource Sharing (CORS) preflight on public routes.
@@ -93,6 +100,45 @@ export class HealthController {
       headers: {
         "Content-Type": "image/jpeg",
         "Cache-Control": "public, max-age=31536000, immutable",
+        "Access-Control-Allow-Origin": "*",
+      },
+    });
+  }
+
+  /**
+   * @description Handles GET `/assets/fonts/*.woff2` requests by serving bundled self-hosted WOFF2 typography binaries
+   * with immutable caching headers and zero external network dependencies.
+   * @param requestPathname Request URL pathname starting with `/assets/fonts/`.
+   * @returns HTTP 200 WOFF2 binary response, or HTTP 404 when the requested font filename is unknown or invalid.
+   */
+  public handleFontAsset(requestPathname: string): Response {
+    if (!requestPathname.startsWith(UI_FONT_ROUTE_PREFIX)) {
+      return new Response("Not Found", { status: 404 });
+    }
+
+    const fontFilename = requestPathname.slice(UI_FONT_ROUTE_PREFIX.length);
+    if (!fontFilename || fontFilename.includes("/") || fontFilename.includes("..") || !Object.prototype.hasOwnProperty.call(UI_FONT_ASSETS_BASE64, fontFilename)) {
+      return new Response("Not Found", { status: 404 });
+    }
+
+    let fontBytes = this.cachedFontAssetBytes.get(fontFilename);
+    if (!fontBytes) {
+      const base64Payload = UI_FONT_ASSETS_BASE64[fontFilename];
+      const binaryString = atob(base64Payload);
+      const binaryLength = binaryString.length;
+      const decodedBytes = new Uint8Array(binaryLength);
+      for (let index = 0; index < binaryLength; index++) {
+        decodedBytes[index] = binaryString.charCodeAt(index);
+      }
+      this.cachedFontAssetBytes.set(fontFilename, decodedBytes);
+      fontBytes = decodedBytes;
+    }
+
+    return new Response(fontBytes, {
+      status: 200,
+      headers: {
+        "Content-Type": UI_FONT_MIME_TYPE,
+        "Cache-Control": UI_FONT_CACHE_CONTROL_HEADER,
         "Access-Control-Allow-Origin": "*",
       },
     });
