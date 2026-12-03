@@ -120,6 +120,8 @@ export class HealthController {
     h1 { font-size: 24px; margin: 0 0 8px 0; color: #38bdf8; }
     p { font-size: 14px; color: #94a3b8; margin: 0 0 24px 0; line-height: 1.5; }
     .badge { display: inline-block; background: #0369a1; color: #e0f2fe; padding: 6px 12px; border-radius: 9999px; font-size: 12px; font-weight: 600; }
+    .admin-link { display: inline-block; margin-top: 16px; color: #7dd3fc; font-size: 13px; text-decoration: none; }
+    .admin-link:hover { text-decoration: underline; }
   </style>
 </head>
 <body>
@@ -128,6 +130,7 @@ export class HealthController {
     <h1>Azure DevOps MCP</h1>
     <p>Remote Model Context Protocol (MCP) Server running on Cloudflare Workers.</p>
     <span class="badge">Online &amp; Ready</span>
+    <div><a class="admin-link" href="/admin/skills">Skills Admin Console (Cloudflare Access) &rarr;</a></div>
   </div>
 </body>
 </html>`;

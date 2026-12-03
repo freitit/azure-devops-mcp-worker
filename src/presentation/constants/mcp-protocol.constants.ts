@@ -94,6 +94,11 @@ export const MCP_CORS_MAX_AGE_SECONDS = 86_400;
 export const MCP_CACHE_HINT_TTL_MILLISECONDS = 300_000;
 
 /**
+ * @description Cache hint TTL in milliseconds (1 minute) advertised on dynamic D1-backed skills, resources, and prompts.
+ */
+export const MCP_SKILL_CACHE_HINT_TTL_MILLISECONDS = 60_000;
+
+/**
  * @description Cache scope value advertised on modern `2026-07-28` public metadata responses (`server/discover` and `tools/list`).
  */
 export const MCP_CACHE_SCOPE_PUBLIC = "public" as const;
@@ -120,10 +125,10 @@ export const MCP_SERVER_VERSION = "1.0.0";
 
 /**
  * @description Server usage instructions returned in `server/discover` (`2026-07-28`) and `initialize` (`2025-11-25`)
- * describing OAuth scopes and Telegram Human-in-the-Loop workflow TTLs.
+ * describing OAuth scopes, Telegram Human-in-the-Loop workflow TTLs, and dynamic Skills over MCP.
  */
 export const MCP_SERVER_INSTRUCTIONS =
-  "Azure DevOps MCP server (protocols 2026-07-28 and 2025-11-25). Read tools and action_get_status require scope mcp:read (or mcp:write). Mutating *_write tools require scope mcp:write and stage a Hold action with a 15-minute TTL for Telegram Human-in-the-Loop approval; poll progress with action_get_status.";
+  "Azure DevOps MCP server (protocols 2026-07-28 and 2025-11-25). Read tools and action_get_status require scope mcp:read (or mcp:write). Mutating *_write tools require scope mcp:write and stage a Hold action with a 15-minute TTL for Telegram Human-in-the-Loop approval; poll progress with action_get_status. Dynamic workflows are exposed via SEP-2640 (skills/list, skills/get), skill:// resources, and MCP prompts.";
 
 /**
  * @description Standardized protocol error messages emitted by inbound HTTP and JSON-RPC validation guards.

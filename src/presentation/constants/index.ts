@@ -3,3 +3,4 @@
  */
 export * from "./mcp-protocol.constants";
 export * from "./oauth-discovery.constants";
+export * from "./skill-admin.constants";

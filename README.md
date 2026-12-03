@@ -25,6 +25,9 @@ The server implements the **Model Context Protocol (MCP)** over **Stateless Stre
    - Agents poll `action_get_status` safely without HTTP timeouts.
 4. **Dual-Tier Telegram Webhook & Output Security:**
    - Constant-time verification of `X-Telegram-Bot-Api-Secret-Token` (`TELEGRAM_WEBHOOK_SECRET`), authorized sender check (`TELEGRAM_CHAT_ID`), atomic `Hold -> Executing -> Approved` claiming, and Spotlight delimiter wrapping on untrusted Azure DevOps payloads.
+5. **Dynamic Skills over MCP (`SEP-2640`) & Google-Authenticated Admin Console:**
+   - Serves dynamic skills from **Cloudflare D1** via **`io.modelcontextprotocol/skills`** (`skills/list`, `skills/get`), **`skill://` Resources** (`resources/list`, `resources/read`), and **MCP Prompts** (`prompts/list`, `prompts/get`) on both `2026-07-28` and `2025-11-25` lanes without hardcoding skill text in source code.
+   - Manage, upload `.md` files, or import JSON bundles live at **`/admin/skills`** protected by **Cloudflare Zero Trust Access** (Google Account Login) with cryptographic RS256 JWKS verification.
 
 ---
 
@@ -49,42 +52,46 @@ The server implements the **Model Context Protocol (MCP)** over **Stateless Stre
 
 ### MCP Resource Server Worker (`wrangler.jsonc`)
 
-| Name                           |        Type         | Purpose                                                                             |
-| :----------------------------- | :-----------------: | :---------------------------------------------------------------------------------- |
-| `AZURE_DEVOPS_ORG`             | Plaintext (`vars`)  | Azure DevOps organization name (e.g., `example-org`).                               |
-| `MCP_ENABLED_TOOLSETS`         | Plaintext (`vars`)  | Enabled toolsets: `"repos,wit,core,pipelines"` or `"all"`.                          |
-| `TELEGRAM_CHAT_ID`             | Plaintext (`vars`)  | Authorized Telegram user/chat ID permitted to approve or reject staged actions.     |
-| `OAUTH_ISSUER`                 | Plaintext (`vars`)  | Authorization Server issuer URL advertised in RFC 9728 Protected Resource Metadata. |
-| `MCP_RESOURCE_URL`             | Plaintext (`vars`)  | Canonical `/mcp` Resource URL used for RFC 9728 metadata and audience validation.   |
-| `MCP_ALLOWED_HOSTNAMES`        | Plaintext (`vars`)  | Comma-separated allowed HTTP `Host` header hostnames for `/mcp`.                    |
-| `MCP_ALLOWED_ORIGIN_HOSTNAMES` | Plaintext (`vars`)  | Comma-separated allowed `Origin` hostnames for `/mcp` (wildcards `*` are rejected). |
-| `MCP_CORS_ORIGIN`              | Plaintext (`vars`)  | Explicit non-wildcard CORS `Access-Control-Allow-Origin` value(s) for `/mcp`.       |
-| `PERSONAL_ACCESS_TOKEN`        |    **Secret** 🔒    | Azure DevOps PAT with read/write access to Repos, Boards, and Pipelines.            |
-| `TELEGRAM_BOT_TOKEN`           |    **Secret** 🔒    | Telegram Bot token from `@BotFather`.                                               |
-| `TELEGRAM_WEBHOOK_SECRET`      |    **Secret** 🔒    | Secret token verified against `X-Telegram-Bot-Api-Secret-Token`.                    |
-| `AUTH_SERVER`                  | **Service Binding** | Private RPC binding to `azure-devops-mcp-auth` (`validateToken`).                   |
-| `DB`                           |   **D1 Binding**    | Cloudflare D1 database storing HITL `actions` records (with `migrations/`).         |
+| Name                           |        Type         | Purpose                                                                                     |
+| :----------------------------- | :-----------------: | :------------------------------------------------------------------------------------------ |
+| `AZURE_DEVOPS_ORG`             | Plaintext (`vars`)  | Azure DevOps organization name (e.g., `example-org`).                                       |
+| `MCP_ENABLED_TOOLSETS`         | Plaintext (`vars`)  | Enabled toolsets: `"repos,wit,core,pipelines"` or `"all"`.                                  |
+| `TELEGRAM_CHAT_ID`             | Plaintext (`vars`)  | Authorized Telegram user/chat ID permitted to approve or reject staged actions.             |
+| `OAUTH_ISSUER`                 | Plaintext (`vars`)  | Authorization Server issuer URL advertised in RFC 9728 Protected Resource Metadata.         |
+| `MCP_RESOURCE_URL`             | Plaintext (`vars`)  | Canonical `/mcp` Resource URL used for RFC 9728 metadata and audience validation.           |
+| `MCP_ALLOWED_HOSTNAMES`        | Plaintext (`vars`)  | Comma-separated allowed HTTP `Host` header hostnames for `/mcp`.                            |
+| `MCP_ALLOWED_ORIGIN_HOSTNAMES` | Plaintext (`vars`)  | Comma-separated allowed `Origin` hostnames for `/mcp` (wildcards `*` are rejected).         |
+| `MCP_CORS_ORIGIN`              | Plaintext (`vars`)  | Explicit non-wildcard CORS `Access-Control-Allow-Origin` value(s) for `/mcp`.               |
+| `CF_ACCESS_TEAM_DOMAIN`        | Plaintext (`vars`)  | Cloudflare Access team domain (e.g., `https://<team>.cloudflareaccess.com`) for `/admin/*`. |
+| `CF_ACCESS_AUD`                | Plaintext (`vars`)  | Cloudflare Access Application Audience (AUD) tag protecting `/admin/skills`.                |
+| `CF_ACCESS_ALLOWED_EMAILS`     | Plaintext (`vars`)  | Optional comma-separated allowlist of authorized Google emails for `/admin/skills`.         |
+| `ADMIN_LOCAL_DEV_EMAIL`        | Plaintext (`vars`)  | Optional local-only bypass email honored strictly on loopback when Access is unset.         |
+| `PERSONAL_ACCESS_TOKEN`        |    **Secret** 🔒    | Azure DevOps PAT with read/write access to Repos, Boards, and Pipelines.                    |
+| `TELEGRAM_BOT_TOKEN`           |    **Secret** 🔒    | Telegram Bot token from `@BotFather`.                                                       |
+| `TELEGRAM_WEBHOOK_SECRET`      |    **Secret** 🔒    | Secret token verified against `X-Telegram-Bot-Api-Secret-Token`.                            |
+| `AUTH_SERVER`                  | **Service Binding** | Private RPC binding to `azure-devops-mcp-auth` (`validateToken`).                           |
+| `DB`                           |   **D1 Binding**    | Cloudflare D1 database storing `actions`, `skills`, and `skill_files` (`migrations/`).      |
 
 ---
 
 ## 🛠️ MCP Tools Catalog
 
-| Domain        | Tool Name                        |    Scope    | Description & Supported Actions                                                                            |
-| :------------ | :------------------------------- | :---------: | :--------------------------------------------------------------------------------------------------------- |
-| **Repos**     | `repo_pull_request`              | `mcp:read`  | Fetch Pull Request details (title, author, status, source/target branches, review votes).                  |
-| **Repos**     | `repo_file`                      | `mcp:read`  | Read file contents directly from Azure DevOps Git repositories.                                            |
-| **Repos**     | `repo_pull_request_thread`       | `mcp:read`  | Read review comments and discussion threads within a Pull Request.                                         |
-| **Repos**     | `repo_pull_request_thread_write` | `mcp:write` | Manage PR review threads: `create`, `reply`, `update`, or `update_status` (HITL Protected, 15-minute TTL). |
-| **Repos**     | `repo_pull_request_write`        | `mcp:write` | `create` or `update` Pull Requests (HITL Protected, 15-minute TTL).                                        |
-| **Boards**    | `wit_work_item`                  | `mcp:read`  | Retrieve User Stories, Tasks, Bugs, or Epics by ID or list of IDs.                                         |
-| **Boards**    | `wit_work_item_write`            | `mcp:write` | `create` or `update` Work Items (title, state, fields, assignedTo) (HITL Protected, 15-minute TTL).        |
-| **Boards**    | `wit_work_item_comment_write`    | `mcp:write` | Post discussion comments to Work Items (HITL Protected, 15-minute TTL).                                    |
-| **Boards**    | `wit_query`                      | `mcp:read`  | Query work items using WIQL (Work Item Query Language).                                                    |
-| **HITL**      | `action_get_status`              | `mcp:read`  | Poll approval status and execution outcome using an action's `tracingToken` (`act_*`, 15-minute TTL).      |
-| **Core**      | `core_list_projects`             | `mcp:read`  | List all projects within the Azure DevOps organization.                                                    |
-| **Core**      | `core_list_project_teams`        | `mcp:read`  | List teams belonging to a specific project.                                                                |
-| **Pipelines** | `pipelines_build`                | `mcp:read`  | Check execution status and history of Build / CI Pipelines.                                                |
-| **Pipelines** | `pipelines_build_log`            | `mcp:read`  | Retrieve raw build step logs.                                                                              |
+| Domain        | Tool Name                        |    Scope    | Description & Supported Actions                                                                                |
+| :------------ | :------------------------------- | :---------: | :------------------------------------------------------------------------------------------------------------- |
+| **Repos**     | `repo_pull_request`              | `mcp:read`  | `get` PR details, `list` PRs, or `get_changes` (server-side `filediffs` + unified diffs for remote PR review). |
+| **Repos**     | `repo_file`                      | `mcp:read`  | Read file contents directly from Azure DevOps Git repositories.                                                |
+| **Repos**     | `repo_pull_request_thread`       | `mcp:read`  | Read review comments and discussion threads within a Pull Request.                                             |
+| **Repos**     | `repo_pull_request_thread_write` | `mcp:write` | Manage PR review threads: `create`, `reply`, `update`, or `update_status` (HITL Protected, 15-minute TTL).     |
+| **Repos**     | `repo_pull_request_write`        | `mcp:write` | `create` or `update` Pull Requests (HITL Protected, 15-minute TTL).                                            |
+| **Boards**    | `wit_work_item`                  | `mcp:read`  | Retrieve User Stories, Tasks, Bugs, or Epics by ID or list of IDs.                                             |
+| **Boards**    | `wit_work_item_write`            | `mcp:write` | `create` or `update` Work Items (title, state, fields, assignedTo) (HITL Protected, 15-minute TTL).            |
+| **Boards**    | `wit_work_item_comment_write`    | `mcp:write` | Post discussion comments to Work Items (HITL Protected, 15-minute TTL).                                        |
+| **Boards**    | `wit_query`                      | `mcp:read`  | Query work items using WIQL (Work Item Query Language).                                                        |
+| **HITL**      | `action_get_status`              | `mcp:read`  | Poll approval status and execution outcome using an action's `tracingToken` (`act_*`, 15-minute TTL).          |
+| **Core**      | `core_list_projects`             | `mcp:read`  | List all projects within the Azure DevOps organization.                                                        |
+| **Core**      | `core_list_project_teams`        | `mcp:read`  | List teams belonging to a specific project.                                                                    |
+| **Pipelines** | `pipelines_build`                | `mcp:read`  | Check execution status and history of Build / CI Pipelines.                                                    |
+| **Pipelines** | `pipelines_build_log`            | `mcp:read`  | Retrieve raw build step logs.                                                                                  |
 
 ---
 
@@ -113,6 +120,19 @@ The server implements the **Model Context Protocol (MCP)** over **Stateless Stre
    ```bash
    npm run lint && npm run format:check && npm run typecheck && npm test
    ```
+
+---
+
+## 🧩 Dynamic Skills Admin Console (Google Login via Cloudflare Access)
+
+1. **Configure Cloudflare Zero Trust Access**:
+   - In Cloudflare Zero Trust Dashboard, add **Google** under _Settings > Authentication > Login methods_.
+   - Create a Self-Hosted **Access Application** protecting `<your-worker-domain>/admin*` and `<your-worker-domain>/api/admin*` with an Allow policy for your Google email(s).
+   - Set `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`, and optionally `CF_ACCESS_ALLOWED_EMAILS` in `wrangler.jsonc`.
+   - For local `wrangler dev` on `http://localhost:8787`, you can set `ADMIN_LOCAL_DEV_EMAIL=you@gmail.com` (never active on non-loopback hosts).
+2. **Import the Remote PR Reviewer Skill**:
+   - Open `/admin/skills`, sign in with Google, click **Import JSON Bundle**, select [`examples/skills/azure-devops-pr-reviewer.bundle.json`](examples/skills/azure-devops-pr-reviewer.bundle.json), and click **Save Skill to D1**.
+   - Connected MCP clients immediately discover `azure-devops-pr-reviewer` via `skills/list`, `resources/list` (`skill://azure-devops-pr-reviewer/SKILL.md`), and `prompts/list` (`review_pull_request`) for 100% remote PR reviews.
 
 ---
 

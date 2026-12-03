@@ -1,13 +1,16 @@
 import { OAuthResourceServer, insufficientScope, type OAuthResourceAuth, type OAuthResourceContext } from "@cloudflare/workers-oauth-provider";
 import { isJsonContentType, type AuthInfo } from "@modelcontextprotocol/server";
 import { HitlOrchestratorService } from "../application/services/hitl-orchestrator.service";
+import { SkillManagementService } from "../application/services/skill-management.service";
 import { ToolDispatcherService } from "../application/services/tool-dispatcher.service";
 import { ToolRegistryService } from "../application/services/tool-registry.service";
 import type { AuthenticatedUserProps, McpWorkerEnvironment } from "../domain/models/environment.model";
 import type { McpToolRequiredScope } from "../domain/models/mcp-tool.model";
 import { AzureDevOpsClient } from "../infrastructure/adapters/azure-devops/azure-devops-client";
 import { D1ActionRepository } from "../infrastructure/adapters/persistence/d1-action.repository";
+import { D1SkillRepository } from "../infrastructure/adapters/persistence/d1-skill.repository";
 import { TelegramClient } from "../infrastructure/adapters/telegram/telegram-client";
+import { CloudflareAccessVerifier } from "../infrastructure/security/cloudflare-access.verifier";
 import { verifySecretConstantTime } from "../infrastructure/security/constant-time.util";
 import {
   CANONICAL_MCP_ROUTE_PATH,
@@ -18,8 +21,10 @@ import {
   MCP_PROTOCOL_ERROR_MESSAGES,
   MCP_SERVER_NAME,
 } from "../presentation/constants/mcp-protocol.constants";
+import { SKILL_ADMIN_ROUTES } from "../presentation/constants/skill-admin.constants";
 import { HealthController } from "../presentation/controllers/health.controller";
 import { McpProtocolController } from "../presentation/controllers/mcp-protocol.controller";
+import { SkillAdminController } from "../presentation/controllers/skill-admin.controller";
 import { TelegramWebhookController } from "../presentation/controllers/telegram-webhook.controller";
 import { Router } from "../presentation/router";
 
@@ -163,26 +168,34 @@ export function hasRequiredScope(grantedScopes: readonly string[], requiredScope
 }
 
 /**
+ * @description Shared Cloudflare Access JWKS verifier reused across warm Worker invocations to preserve JWKS cache.
+ */
+const SHARED_CLOUDFLARE_ACCESS_VERIFIER = new CloudflareAccessVerifier();
+
+/**
  * @description Factory function assembling Clean Architecture adapters, use case services, and presentation controllers
  * for the MCP Resource Server Worker.
  * @param environment MCP Worker environment bindings including mandatory Cloudflare D1 (`DB`).
- * @returns Fully wired presentation `Router` ready to dispatch public or OAuth-protected requests.
+ * @returns Fully wired presentation `Router` ready to dispatch public, admin, or OAuth-protected requests.
  * @throws Error when the mandatory Cloudflare D1 binding (`DB`) is missing or invalid.
  */
 export function createMcpRouter(environment: McpWorkerEnvironment): Router {
   const actionRepository = new D1ActionRepository(environment.DB);
+  const skillRepository = new D1SkillRepository(environment.DB);
   const telegramNotifier = new TelegramClient(environment.TELEGRAM_BOT_TOKEN, environment.TELEGRAM_CHAT_ID);
   const azureDevOpsClient = new AzureDevOpsClient(environment.AZURE_DEVOPS_ORG, environment.PERSONAL_ACCESS_TOKEN);
 
   const hitlOrchestrator = new HitlOrchestratorService(actionRepository, telegramNotifier, azureDevOpsClient);
+  const skillManagementService = new SkillManagementService(skillRepository);
   const toolRegistry = new ToolRegistryService();
   const toolDispatcher = new ToolDispatcherService(azureDevOpsClient, hitlOrchestrator);
 
   const healthController = new HealthController();
   const telegramWebhookController = new TelegramWebhookController(hitlOrchestrator, actionRepository, telegramNotifier, verifySecretConstantTime);
   const mcpProtocolController = new McpProtocolController();
+  const skillAdminController = new SkillAdminController(skillManagementService, SHARED_CLOUDFLARE_ACCESS_VERIFIER);
 
-  return new Router(healthController, telegramWebhookController, mcpProtocolController, toolDispatcher, toolRegistry);
+  return new Router(healthController, telegramWebhookController, mcpProtocolController, toolDispatcher, toolRegistry, skillManagementService, skillAdminController);
 }
 
 /**
@@ -345,6 +358,16 @@ export default {
 
     if (isProtectedResourceMetadataRequest) {
       return createMcpResourceServer(environment, requestUrl.origin).fetch(request, environment, executionContext);
+    }
+
+    const isAdminRoute =
+      requestUrl.pathname === SKILL_ADMIN_ROUTES.ADMIN_ROOT_PATH ||
+      requestUrl.pathname.startsWith(`${SKILL_ADMIN_ROUTES.ADMIN_ROOT_PATH}/`) ||
+      requestUrl.pathname === SKILL_ADMIN_ROUTES.ADMIN_SKILLS_API_PREFIX ||
+      requestUrl.pathname.startsWith(`${SKILL_ADMIN_ROUTES.ADMIN_SKILLS_API_PREFIX}/`);
+
+    if (isAdminRoute) {
+      return createMcpRouter(environment).routeAdmin(request, environment);
     }
 
     return dispatchPublicRoute(request, requestUrl, environment);

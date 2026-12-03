@@ -136,6 +136,14 @@ class RecordingAzureDevOpsClient implements IAzureDevOpsClient {
   }
 
   /**
+   * @description Mock `getPullRequestChanges` returning null for HITL unit tests.
+   * @returns Null payload.
+   */
+  public async getPullRequestChanges(): Promise<null> {
+    return null;
+  }
+
+  /**
    * @description Mock `listPullRequests` returning empty list.
    * @returns Empty array.
    */

@@ -709,16 +709,56 @@ class MockD1PreparedStatement implements D1PreparedStatement {
 }
 
 /**
- * @description Stateful in-memory Cloudflare `D1Database` mock supporting `actions` table DDL,
+ * @description Internal simulated row stored in the mock D1 `skills` table.
+ */
+interface MockD1SkillRow {
+  slug: string;
+  name: string;
+  description: string;
+  frontmatter_json: string;
+  prompt_name: string | null;
+  prompt_title: string | null;
+  prompt_description: string | null;
+  prompt_arguments_json: string;
+  enabled: number;
+  created_at: number;
+  updated_at: number;
+}
+
+/**
+ * @description Internal simulated row stored in the mock D1 `skill_files` table.
+ */
+interface MockD1SkillFileRow {
+  skill_slug: string;
+  relative_path: string;
+  content: string;
+  mime_type: string;
+  size_bytes: number;
+  sha256_digest: string;
+  updated_at: number;
+}
+
+/**
+ * @description Stateful in-memory Cloudflare `D1Database` mock supporting `actions`, `skills`, and `skill_files` tables,
  * `ALTER TABLE actions ADD COLUMN owner_user_id ...` migration simulation, `duplicate column` errors,
- * `INSERT OR REPLACE`, `SELECT` (with optional `owner_user_id`), and `UPDATE` statements.
- * Always instantiate a fresh `MockD1Database` per test so `D1ActionRepository`'s `WeakSet` cache remains isolated.
+ * `INSERT OR REPLACE`, `SELECT`, `DELETE`, and `UPDATE` statements.
+ * Always instantiate a fresh `MockD1Database` per test so repository `WeakSet` caches remain isolated.
  */
 export class MockD1Database implements D1Database {
   /**
    * @description Stored rows in the simulated `actions` table keyed by `id`.
    */
   private readonly actionRows: Map<string, ActionRecord> = new Map<string, ActionRecord>();
+
+  /**
+   * @description Stored rows in the simulated `skills` table keyed by `slug`.
+   */
+  private readonly skillRows: Map<string, MockD1SkillRow> = new Map<string, MockD1SkillRow>();
+
+  /**
+   * @description Stored rows in the simulated `skill_files` table keyed by `${skill_slug}::${relative_path}`.
+   */
+  private readonly skillFileRows: Map<string, MockD1SkillFileRow> = new Map<string, MockD1SkillFileRow>();
 
   /**
    * @description Log of every SQL statement passed to `.prepare(...)` and executed.
@@ -851,7 +891,11 @@ export class MockD1Database implements D1Database {
     const normalizedSql = rawSql.replace(/\s+/g, " ").trim();
     this.executedSqlStatements.push(normalizedSql);
 
-    if (/^CREATE TABLE IF NOT EXISTS actions\b/i.test(normalizedSql)) {
+    if (
+      /^CREATE TABLE IF NOT EXISTS actions\b/i.test(normalizedSql) ||
+      /^CREATE TABLE IF NOT EXISTS skills\b/i.test(normalizedSql) ||
+      /^CREATE TABLE IF NOT EXISTS skill_files\b/i.test(normalizedSql)
+    ) {
       return {
         success: true,
         meta: createD1Metadata(0, 0),
@@ -1034,6 +1078,186 @@ export class MockD1Database implements D1Database {
         success: true,
         meta: createD1Metadata(1, 1),
         results: [],
+      };
+    }
+
+    if (/^INSERT OR REPLACE INTO skills\b/i.test(normalizedSql)) {
+      const [slug, name, description, frontmatterJson, promptName, promptTitle, promptDescription, promptArgumentsJson, enabled, createdAt, updatedAt] = boundValues;
+      const row: MockD1SkillRow = {
+        slug: String(slug),
+        name: String(name),
+        description: String(description),
+        frontmatter_json: String(frontmatterJson),
+        prompt_name: promptName === null || promptName === undefined ? null : String(promptName),
+        prompt_title: promptTitle === null || promptTitle === undefined ? null : String(promptTitle),
+        prompt_description: promptDescription === null || promptDescription === undefined ? null : String(promptDescription),
+        prompt_arguments_json: String(promptArgumentsJson),
+        enabled: Number(enabled),
+        created_at: Number(createdAt),
+        updated_at: Number(updatedAt),
+      };
+      this.skillRows.set(row.slug, row);
+      return {
+        success: true,
+        meta: createD1Metadata(1, 0),
+        results: [],
+      };
+    }
+
+    if (/^INSERT OR REPLACE INTO skill_files\b/i.test(normalizedSql)) {
+      const [skillSlug, relativePath, content, mimeType, sizeBytes, sha256Digest, updatedAt] = boundValues;
+      const row: MockD1SkillFileRow = {
+        skill_slug: String(skillSlug),
+        relative_path: String(relativePath),
+        content: String(content),
+        mime_type: String(mimeType),
+        size_bytes: Number(sizeBytes),
+        sha256_digest: String(sha256Digest),
+        updated_at: Number(updatedAt),
+      };
+      this.skillFileRows.set(`${row.skill_slug}::${row.relative_path}`, row);
+      return {
+        success: true,
+        meta: createD1Metadata(1, 0),
+        results: [],
+      };
+    }
+
+    if (/^DELETE FROM skill_files WHERE skill_slug = \?$/i.test(normalizedSql)) {
+      const targetSlug = String(boundValues[0] ?? "");
+      let deletedCount = 0;
+      for (const [compositeKey, fileRow] of this.skillFileRows.entries()) {
+        if (fileRow.skill_slug === targetSlug) {
+          this.skillFileRows.delete(compositeKey);
+          deletedCount++;
+        }
+      }
+      return {
+        success: true,
+        meta: createD1Metadata(deletedCount, deletedCount),
+        results: [],
+      };
+    }
+
+    if (/^DELETE FROM skills WHERE slug = \?$/i.test(normalizedSql)) {
+      const targetSlug = String(boundValues[0] ?? "");
+      const existed = this.skillRows.delete(targetSlug);
+      return {
+        success: true,
+        meta: createD1Metadata(existed ? 1 : 0, existed ? 1 : 0),
+        results: [],
+      };
+    }
+
+    if (/^UPDATE skills SET enabled = \?, updated_at = \? WHERE slug = \?$/i.test(normalizedSql)) {
+      const enabledValue = Number(boundValues[0] ?? 0);
+      const updatedAt = Number(boundValues[1] ?? Date.now());
+      const targetSlug = String(boundValues[2] ?? "");
+      const existingRow = this.skillRows.get(targetSlug);
+      if (!existingRow) {
+        return {
+          success: true,
+          meta: createD1Metadata(0, 0),
+          results: [],
+        };
+      }
+      this.skillRows.set(targetSlug, {
+        ...existingRow,
+        enabled: enabledValue,
+        updated_at: updatedAt,
+      });
+      return {
+        success: true,
+        meta: createD1Metadata(1, 1),
+        results: [],
+      };
+    }
+
+    if (/^SELECT\b.*\bFROM skills\b/i.test(normalizedSql)) {
+      if (/WHERE slug = \?/i.test(normalizedSql)) {
+        const targetSlug = String(boundValues[0] ?? "");
+        const row = this.skillRows.get(targetSlug);
+        const enabledRequired = /AND enabled = 1/i.test(normalizedSql);
+        if (!row || (enabledRequired && row.enabled !== 1)) {
+          return {
+            success: true,
+            meta: createD1Metadata(0, row ? 1 : 0),
+            results: [],
+          };
+        }
+        return {
+          success: true,
+          meta: createD1Metadata(0, 1),
+          results: [{ ...row } as unknown as RowType],
+        };
+      }
+
+      const enabledOnly = /WHERE enabled = 1/i.test(normalizedSql);
+      const rows = [...this.skillRows.values()]
+        .filter((row) => !enabledOnly || row.enabled === 1)
+        .sort((left, right) => (left.slug < right.slug ? -1 : left.slug > right.slug ? 1 : 0))
+        .map((row) => ({ ...row }) as unknown as RowType);
+      return {
+        success: true,
+        meta: createD1Metadata(0, rows.length),
+        results: rows,
+      };
+    }
+
+    if (/^SELECT\b.*\bFROM skill_files\b/i.test(normalizedSql)) {
+      const includesContent = /\bcontent\b/i.test(normalizedSql.split(/\bFROM\b/i)[0] ?? "");
+
+      if (/INNER JOIN skills ON/i.test(normalizedSql)) {
+        const targetSlug = String(boundValues[0] ?? "");
+        const targetPath = String(boundValues[1] ?? "");
+        const parentSkill = this.skillRows.get(targetSlug);
+        const fileRow = this.skillFileRows.get(`${targetSlug}::${targetPath}`);
+        if (!parentSkill || parentSkill.enabled !== 1 || !fileRow) {
+          return {
+            success: true,
+            meta: createD1Metadata(0, 0),
+            results: [],
+          };
+        }
+        return {
+          success: true,
+          meta: createD1Metadata(0, 1),
+          results: [{ ...fileRow } as unknown as RowType],
+        };
+      }
+
+      if (/WHERE skill_slug = \? AND relative_path = \?$/i.test(normalizedSql)) {
+        const targetSlug = String(boundValues[0] ?? "");
+        const targetPath = String(boundValues[1] ?? "");
+        const fileRow = this.skillFileRows.get(`${targetSlug}::${targetPath}`);
+        return {
+          success: true,
+          meta: createD1Metadata(0, fileRow ? 1 : 0),
+          results: fileRow ? [{ ...fileRow } as unknown as RowType] : [],
+        };
+      }
+
+      const targetSlug = /WHERE skill_slug = \?/i.test(normalizedSql) ? String(boundValues[0] ?? "") : undefined;
+      const rows = [...this.skillFileRows.values()]
+        .filter((row) => targetSlug === undefined || row.skill_slug === targetSlug)
+        .sort((left, right) => {
+          if (left.skill_slug !== right.skill_slug) {
+            return left.skill_slug < right.skill_slug ? -1 : 1;
+          }
+          return left.relative_path < right.relative_path ? -1 : left.relative_path > right.relative_path ? 1 : 0;
+        })
+        .map((row) => {
+          if (includesContent) {
+            return { ...row } as unknown as RowType;
+          }
+          const { content: _omittedContent, ...metadataOnly } = row;
+          return metadataOnly as unknown as RowType;
+        });
+
+      return {
+        success: true,
+        meta: createD1Metadata(0, rows.length),
+        results: rows,
       };
     }
 
@@ -1995,4 +2219,89 @@ export async function parseMcpResponseBody(response: Response): Promise<JsonRpcR
   }
 
   return JSON.parse(rawText) as JsonRpcResponseEnvelope;
+}
+
+/**
+ * @description Test keypair and JWKS helper for signing RS256 Cloudflare Access JWT assertions.
+ */
+export interface CloudflareAccessTestKeyPair {
+  /**
+   * @description Key identifier embedded into JWT headers and the JWKS document.
+   */
+  kid: string;
+
+  /**
+   * @description RSA private CryptoKey used to sign test Access JWTs.
+   */
+  privateKey: CryptoKey;
+
+  /**
+   * @description Public JWK payload served at `/cdn-cgi/access/certs`.
+   */
+  publicJwk: JsonWebKey & { kid: string; alg: string; use: string };
+}
+
+/**
+ * @description Encodes raw UTF-8 text or binary bytes as unpadded base64url.
+ * @param input String or `Uint8Array` to encode.
+ * @returns Unpadded base64url string.
+ */
+function encodeBase64UrlTest(input: string | Uint8Array): string {
+  const bytes = typeof input === "string" ? new TextEncoder().encode(input) : input;
+  let binary = "";
+  for (const byteValue of bytes) {
+    binary += String.fromCharCode(byteValue);
+  }
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+/**
+ * @description Generates an ephemeral RS256 RSA-2048 keypair and public JWK for Cloudflare Access JWT testing.
+ * @param kid Key identifier string (defaults to `'test-cf-access-key-1'`).
+ * @returns Promise resolving to `CloudflareAccessTestKeyPair`.
+ */
+export async function createCloudflareAccessTestKeyPair(kid = "test-cf-access-key-1"): Promise<CloudflareAccessTestKeyPair> {
+  const keyPair = (await crypto.subtle.generateKey(
+    {
+      name: "RSASSA-PKCS1-v1_5",
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: "SHA-256",
+    },
+    true,
+    ["sign", "verify"],
+  )) as CryptoKeyPair;
+
+  const exportedPublicJwk = (await crypto.subtle.exportKey("jwk", keyPair.publicKey)) as JsonWebKey;
+  return {
+    kid,
+    privateKey: keyPair.privateKey,
+    publicJwk: {
+      ...exportedPublicJwk,
+      kid,
+      alg: "RS256",
+      use: "sig",
+    },
+  };
+}
+
+/**
+ * @description Signs a Cloudflare Access JWT assertion using an ephemeral RS256 test private key.
+ * @param keyPair Ephemeral test keypair created by `createCloudflareAccessTestKeyPair`.
+ * @param claims Claims object (`iss`, `aud`, `exp`, `nbf`, `email`, `sub`).
+ * @returns Promise resolving to the compact JWS string.
+ */
+export async function signCloudflareAccessTestJwt(keyPair: CloudflareAccessTestKeyPair, claims: Record<string, unknown>): Promise<string> {
+  const encodedHeader = encodeBase64UrlTest(
+    JSON.stringify({
+      alg: "RS256",
+      kid: keyPair.kid,
+      typ: "JWT",
+    }),
+  );
+  const encodedPayload = encodeBase64UrlTest(JSON.stringify(claims));
+  const signingInput = new TextEncoder().encode(`${encodedHeader}.${encodedPayload}`);
+  const signatureBuffer = await crypto.subtle.sign({ name: "RSASSA-PKCS1-v1_5" }, keyPair.privateKey, signingInput);
+  const encodedSignature = encodeBase64UrlTest(new Uint8Array(signatureBuffer));
+  return `${encodedHeader}.${encodedPayload}.${encodedSignature}`;
 }

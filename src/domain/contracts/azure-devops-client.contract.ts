@@ -1,3 +1,5 @@
+import type { PullRequestChangesPayload, PullRequestChangesRequestOptions } from "../models/pull-request-diff.model";
+
 /**
  * @description Outbound port contract defining interactions with the Azure DevOps REST API.
  */
@@ -23,6 +25,15 @@ export interface IAzureDevOpsClient {
     top?: number,
     skip?: number,
   ): Promise<unknown | null>;
+
+  /**
+   * @description Retrieves pull request iteration file changes along with optional server-computed diff blocks
+   * and bounded unified diff line content.
+   * @param options Request options specifying pull request, iteration, pagination, and diff inclusion flags.
+   * @returns Promise resolving to structured pull request changes payload, or null if pull request/iteration is not found.
+   * @throws Error if Azure DevOps returns an authentication or unexpected HTTP error response.
+   */
+  getPullRequestChanges(options: PullRequestChangesRequestOptions): Promise<PullRequestChangesPayload | null>;
 
   /**
    * @description Lists pull requests filtered by status, repository, and project.

@@ -9,3 +9,4 @@ export type { JsonWebKeySetDocument, OpenIdProviderMetadata } from "./openid-dis
 export { TelegramWebhookController } from "./telegram-webhook.controller";
 export { McpProtocolController } from "./mcp-protocol.controller";
 export type { McpRequestDispatchContext } from "./mcp-protocol.controller";
+export { SkillAdminController } from "./skill-admin.controller";
