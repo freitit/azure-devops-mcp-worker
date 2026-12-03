@@ -1,4 +1,7 @@
 node_modules
 .wrangler
 dist
+ui/.build
+src/presentation/ui/generated
 package-lock.json
+
