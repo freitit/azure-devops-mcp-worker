@@ -4,14 +4,12 @@
   "main": "src/workers/auth-server.ts",
   "compatibility_date": "2026-11-30",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "keep_vars": true,
   "observability": {
     "enabled": true,
   },
-  // Placeholder defaults for local development; override OAUTH_ISSUER and MCP_RESOURCE_URL per deployed environment.
-  "vars": {
-    "OAUTH_ISSUER": "http://localhost:8788",
-    "MCP_RESOURCE_URL": "http://localhost:8787/mcp",
-  },
+  // Production runtime variables are managed in the Cloudflare Worker Dashboard;
+  // for local development, define variables in `.dev.vars` (see `.env.example`).
   "kv_namespaces": [
     {
       "binding": "OAUTH_KV",
