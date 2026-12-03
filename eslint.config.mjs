@@ -21,6 +21,6 @@ export default tseslint.config(
     },
   },
   {
-    ignores: ["node_modules/", ".wrangler/", "dist/"],
+    ignores: ["node_modules/", ".wrangler/", "dist/", "ui/.build/", "src/presentation/ui/generated/"],
   },
 );

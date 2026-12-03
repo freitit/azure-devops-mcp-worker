@@ -1,6 +1,18 @@
 import { AuthorizationError, CimdFetchError, type AuthRequest, type ConsentDescription, type OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import type { AuthenticatedUserProps, AuthWorkerEnvironment } from "../../domain/models/environment.model";
 import { escapeHtml } from "../../domain/services/html.util";
+import { UI_TEMPLATE_TOKENS } from "../constants/ui-template.constants";
+import {
+  OAUTH_ACCESS_SECRET_FRAGMENT,
+  OAUTH_AUTHORIZE_STATIC_HTML_TEMPLATE,
+  OAUTH_LOOPBACK_WARNING_FRAGMENT,
+  OAUTH_SCOPE_CHECKED_FRAGMENT,
+  OAUTH_SCOPE_UNCHECKED_FRAGMENT,
+  OAUTH_UNVERIFIED_DOMAIN_FRAGMENT,
+  OAUTH_VERIFIED_DOMAIN_FRAGMENT,
+} from "../ui/generated/oauth-authorize-static.generated";
+import { OAUTH_ERROR_STATIC_HTML_TEMPLATE } from "../ui/generated/oauth-error-static.generated";
+import { applyTemplateReplacements } from "../ui/template-renderer.util";
 
 /**
  * @description Constant-time secret verification callback injected by the worker composition root
@@ -228,7 +240,7 @@ export class OAuthAuthorizeController {
   }
 
   /**
-   * @description Renders the HTML OAuth 2.1 consent page with XSS-escaped client metadata,
+   * @description Renders the pre-rendered Vue 3 + DaisyUI HTML OAuth 2.1 consent page with XSS-escaped client metadata,
    * verified CIMD domain badge (when present), redirect target host, loopback warning,
    * scope checkboxes, hidden transaction handle, and optional access secret field.
    * @param requestOrigin Request origin URL used for icon asset references.
@@ -240,89 +252,46 @@ export class OAuthAuthorizeController {
    */
   private renderConsentPage(requestOrigin: string, consentDescription: ConsentDescription, consentHandle: string, transactionHeaders: Headers, requiresAccessSecret: boolean): Response {
     const requestedScopes = consentDescription.scope.length > 0 ? consentDescription.scope : ["mcp:read"];
-    const clientDomainHtml = consentDescription.clientDomain
-      ? `<div><strong>Verified Client Domain:</strong> <span class="verified-domain">${escapeHtml(consentDescription.clientDomain)}</span></div>`
-      : `<div><strong>Client Verification:</strong> <span class="unverified-note">Unverified client name (no CIMD domain)</span></div>`;
+    const clientDomainSection = consentDescription.clientDomain
+      ? applyTemplateReplacements(OAUTH_VERIFIED_DOMAIN_FRAGMENT, {
+          [UI_TEMPLATE_TOKENS.CLIENT_DOMAIN]: escapeHtml(consentDescription.clientDomain),
+        })
+      : OAUTH_UNVERIFIED_DOMAIN_FRAGMENT;
 
-    const loopbackWarningHtml = consentDescription.redirectIsLoopback
-      ? `<p class="warning">Warning: Redirect target is a local loopback address (<code>${escapeHtml(consentDescription.redirectHost)}</code>). Ensure you initiated this login from a trusted local application.</p>`
+    const loopbackWarningSection = consentDescription.redirectIsLoopback
+      ? applyTemplateReplacements(OAUTH_LOOPBACK_WARNING_FRAGMENT, {
+          [UI_TEMPLATE_TOKENS.REDIRECT_HOST]: escapeHtml(consentDescription.redirectHost),
+        })
       : "";
 
-    const scopeCheckboxesHtml = SUPPORTED_CONSENT_SCOPES.map((scopeOption) => {
-      const isChecked = requestedScopes.includes(scopeOption) ? " checked" : "";
+    const scopeItemsSection = SUPPORTED_CONSENT_SCOPES.map((scopeOption) => {
+      const isChecked = requestedScopes.includes(scopeOption);
       const scopeDescription =
         scopeOption === "mcp:read"
           ? "Read Azure DevOps repositories, work items, and pipelines"
           : scopeOption === "mcp:write"
             ? "Stage write actions (requires Telegram HITL approval)"
             : "Maintain offline refresh access";
-      return `<label class="scope-item"><input type="checkbox" name="scope" value="${escapeHtml(scopeOption)}"${isChecked} /> <span><code>${escapeHtml(scopeOption)}</code> — ${escapeHtml(scopeDescription)}</span></label>`;
-    }).join("\n        ");
+      const scopeFragment = isChecked ? OAUTH_SCOPE_CHECKED_FRAGMENT : OAUTH_SCOPE_UNCHECKED_FRAGMENT;
+      return applyTemplateReplacements(scopeFragment, {
+        [UI_TEMPLATE_TOKENS.SCOPE_VALUE]: escapeHtml(scopeOption),
+        [UI_TEMPLATE_TOKENS.SCOPE_DESCRIPTION]: escapeHtml(scopeDescription),
+      });
+    }).join("\n");
 
-    const secretInputHtml = requiresAccessSecret
-      ? `<div class="field"><label for="accessSecret">Server Access Secret</label><input id="accessSecret" name="accessSecret" type="password" autocomplete="current-password" placeholder="Enter OAUTH_ACCESS_SECRET" required /></div>`
-      : "";
+    const accessSecretSection = requiresAccessSecret ? OAUTH_ACCESS_SECRET_FRAGMENT : "";
 
-    const html = `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Authorize Access - Azure DevOps MCP</title>
-  <link rel="icon" type="image/png" href="${escapeHtml(requestOrigin)}/logo.png" />
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; background: #0f172a; color: #f8fafc; padding: 16px; }
-    .card { background: #1e293b; border-radius: 16px; padding: 32px; max-width: 480px; width: 100%; box-shadow: 0 10px 25px rgba(0,0,0,0.5); }
-    .header { text-align: center; margin-bottom: 24px; }
-    img { width: 72px; height: 72px; border-radius: 16px; margin-bottom: 12px; }
-    h1 { font-size: 20px; margin: 0 0 6px 0; color: #38bdf8; }
-    .subtitle { font-size: 14px; color: #94a3b8; margin: 0; }
-    .details { background: #0f172a; border-radius: 10px; padding: 14px 16px; margin-bottom: 18px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
-    .details div { margin-bottom: 6px; }
-    .details div:last-child { margin-bottom: 0; }
-    .verified-domain { display: inline-block; background: #065f46; color: #a7f3d0; padding: 2px 8px; border-radius: 6px; font-weight: 600; }
-    .unverified-note { color: #94a3b8; }
-    .warning { font-size: 12px; color: #fbbf24; background: #451a03; border-radius: 8px; padding: 10px 12px; margin: 0 0 16px 0; }
-    .scopes { margin-bottom: 18px; }
-    .scopes-title { font-size: 13px; font-weight: 600; color: #cbd5e1; margin-bottom: 8px; }
-    .scope-item { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; color: #e2e8f0; margin-bottom: 8px; cursor: pointer; }
-    .field { margin-bottom: 18px; }
-    .field label { display: block; font-size: 13px; color: #cbd5e1; margin-bottom: 6px; }
-    input[type="password"] { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #f8fafc; font-size: 14px; }
-    .actions { display: flex; gap: 12px; }
-    button { flex: 1; padding: 10px 16px; border: none; border-radius: 8px; font-size: 14px; font-weight: 600; cursor: pointer; }
-    .approve { background: #0284c7; color: #ffffff; }
-    .deny { background: #334155; color: #e2e8f0; }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <div class="header">
-      <img src="${escapeHtml(requestOrigin)}/logo.png" alt="Azure DevOps MCP Logo" />
-      <h1>Authorize MCP Access</h1>
-      <p class="subtitle"><strong>${escapeHtml(consentDescription.clientName)}</strong> is requesting access to Azure DevOps MCP</p>
-    </div>
-    <div class="details">
-      ${clientDomainHtml}
-      <div><strong>Client ID:</strong> <code>${escapeHtml(consentDescription.clientId)}</code></div>
-      <div><strong>Redirect Host:</strong> <code>${escapeHtml(consentDescription.redirectHost)}</code></div>
-    </div>
-    ${loopbackWarningHtml}
-    <form method="POST" action="/oauth/authorize">
-      <input type="hidden" name="consentHandle" value="${escapeHtml(consentHandle)}" />
-      <div class="scopes">
-        <div class="scopes-title">Requested Permissions</div>
-        ${scopeCheckboxesHtml}
-      </div>
-      ${secretInputHtml}
-      <div class="actions">
-        <button type="submit" name="decision" value="deny" class="deny" formnovalidate>Deny</button>
-        <button type="submit" name="decision" value="approve" class="approve">Approve</button>
-      </div>
-    </form>
-  </div>
-</body>
-</html>`;
+    const html = applyTemplateReplacements(OAUTH_AUTHORIZE_STATIC_HTML_TEMPLATE, {
+      [UI_TEMPLATE_TOKENS.REQUEST_ORIGIN]: escapeHtml(requestOrigin),
+      [UI_TEMPLATE_TOKENS.CLIENT_NAME]: escapeHtml(consentDescription.clientName),
+      [UI_TEMPLATE_TOKENS.CLIENT_ID]: escapeHtml(consentDescription.clientId),
+      [UI_TEMPLATE_TOKENS.REDIRECT_HOST]: escapeHtml(consentDescription.redirectHost),
+      [UI_TEMPLATE_TOKENS.CONSENT_HANDLE]: escapeHtml(consentHandle),
+      [UI_TEMPLATE_TOKENS.CLIENT_DOMAIN_SECTION]: clientDomainSection,
+      [UI_TEMPLATE_TOKENS.LOOPBACK_WARNING_SECTION]: loopbackWarningSection,
+      [UI_TEMPLATE_TOKENS.SCOPE_ITEMS_SECTION]: scopeItemsSection,
+      [UI_TEMPLATE_TOKENS.ACCESS_SECRET_SECTION]: accessSecretSection,
+    });
 
     const responseHeaders = new Headers(transactionHeaders);
     responseHeaders.set("Content-Type", "text/html; charset=utf-8");
@@ -337,35 +306,18 @@ export class OAuthAuthorizeController {
   }
 
   /**
-   * @description Renders a local HTML error page when an authorization request cannot safely redirect back to the client
-   * or when consent validation fails (e.g., invalid access secret).
+   * @description Renders a pre-rendered Vue 3 + DaisyUI HTML error page when an authorization request cannot safely redirect
+   * back to the client or when consent validation fails (e.g., invalid access secret).
    * @param requestOrigin Origin URL used for branding assets.
    * @param errorMessage Human-readable validation failure description.
    * @param statusCode HTTP status code for the error response.
    * @returns HTTP Response containing the rendered error page with anti-framing and no-store headers.
    */
   private renderErrorPage(requestOrigin: string, errorMessage: string, statusCode: number): Response {
-    const html = `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Authorization Error - Azure DevOps MCP</title>
-  <link rel="icon" type="image/png" href="${escapeHtml(requestOrigin)}/logo.png" />
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; background: #0f172a; color: #f8fafc; padding: 16px; }
-    .card { background: #1e293b; border-radius: 16px; padding: 32px; max-width: 440px; width: 100%; text-align: center; box-shadow: 0 10px 25px rgba(0,0,0,0.5); }
-    h1 { font-size: 20px; margin: 0 0 12px 0; color: #f87171; }
-    p { font-size: 14px; color: #cbd5e1; margin: 0; line-height: 1.5; }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <h1>Authorization Request Error</h1>
-    <p>${escapeHtml(errorMessage)}</p>
-  </div>
-</body>
-</html>`;
+    const html = applyTemplateReplacements(OAUTH_ERROR_STATIC_HTML_TEMPLATE, {
+      [UI_TEMPLATE_TOKENS.REQUEST_ORIGIN]: escapeHtml(requestOrigin),
+      [UI_TEMPLATE_TOKENS.ERROR_MESSAGE]: escapeHtml(errorMessage),
+    });
 
     return new Response(html, {
       status: statusCode,

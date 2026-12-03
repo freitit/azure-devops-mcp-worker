@@ -11,7 +11,12 @@ const NULL_GIT_SHA = "0000000000000000000000000000000000000000";
 /**
  * @description Exact file paths or prefixes that affect only the Auth Worker (`azure-devops-mcp-auth`).
  */
-const AUTH_ONLY_PATTERNS = [/^wrangler\.auth\.jsonc$/, /^src\/workers\/auth-server\.ts$/, /^src\/presentation\/controllers\/oauth-authorize\.controller\.ts$/];
+const AUTH_ONLY_PATTERNS = [
+  /^wrangler\.auth\.jsonc$/,
+  /^src\/workers\/auth-server\.ts$/,
+  /^src\/presentation\/controllers\/oauth-authorize\.controller\.ts$/,
+  /^src\/presentation\/ui\/generated\/oauth-/,
+];
 
 /**
  * @description Exact file paths or prefixes that affect only the MCP Worker (`azure-devops-mcp-worker`).
@@ -28,9 +33,12 @@ const MCP_ONLY_PATTERNS = [
   /^src\/domain\/services\/spotlight\.service\.ts$/,
   /^src\/infrastructure\/adapters\//,
   /^src\/presentation\/adapters\//,
+  /^src\/presentation\/constants\/skill-admin\.constants\.ts$/,
   /^src\/presentation\/controllers\/mcp-protocol\.controller\.ts$/,
+  /^src\/presentation\/controllers\/skill-admin\.controller\.ts$/,
   /^src\/presentation\/controllers\/telegram-webhook\.controller\.ts$/,
   /^src\/presentation\/router\.ts$/,
+  /^src\/presentation\/ui\/generated\/(skills-admin|access-denied|landing)-/,
 ];
 
 /**
@@ -40,6 +48,7 @@ const SHARED_DEPLOY_PATTERNS = [
   /^package\.json$/,
   /^package-lock\.json$/,
   /^tsconfig\.json$/,
+  /^ui\//,
   /^\.github\/workflows\/deploy\.yml$/,
   /^\.github\/scripts\//,
   /^src\/index\.ts$/,
@@ -53,8 +62,10 @@ const SHARED_DEPLOY_PATTERNS = [
   /^src\/infrastructure\/security\/index\.ts$/,
   /^src\/presentation\/index\.ts$/,
   /^src\/presentation\/assets\/logo\.constant\.ts$/,
+  /^src\/presentation\/constants\/ui-template\.constants\.ts$/,
   /^src\/presentation\/controllers\/health\.controller\.ts$/,
   /^src\/presentation\/controllers\/index\.ts$/,
+  /^src\/presentation\/ui\/template-renderer\.util\.ts$/,
 ];
 
 /**

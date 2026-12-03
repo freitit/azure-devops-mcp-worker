@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en" data-theme="mcp-dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Skills Admin Console - Azure DevOps MCP</title>
+    <link rel="icon" type="image/png" href="%%MCP_REQUEST_ORIGIN%%/logo.png" />
+    <script>
+      (function () {
+        var storageKey = "azure-devops-mcp-theme";
+        var nextTheme = "mcp-dark";
+        try {
+          var storedTheme = localStorage.getItem(storageKey);
+          if (storedTheme === "mcp-light" || storedTheme === "mcp-dark") {
+            nextTheme = storedTheme;
+          } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) {
+            nextTheme = "mcp-light";
+          }
+        } catch {}
+        document.documentElement.dataset.theme = nextTheme;
+      })();
+    </script>
+  </head>
+  <body class="bg-base-100 text-base-content antialiased">
+    <script id="skills-admin-bootstrap" type="application/json">
+      %%MCP_ADMIN_BOOTSTRAP_JSON%%
+    </script>
+    <div id="app" data-admin-email="%%MCP_ADMIN_EMAIL_PREVIEW%%" data-auth-mode="%%MCP_ADMIN_AUTH_BADGE_PREVIEW%%" data-logout-path="%%MCP_ADMIN_LOGOUT_PATH_PREVIEW%%">
+      <noscript>
+        <main style="max-width: 640px; margin: 48px auto; padding: 24px; font-family: sans-serif">
+          <h1>Skills Admin Console</h1>
+          <p>JavaScript is required to run the interactive Skills Admin Console.</p>
+          <p>Signed in as <strong>%%MCP_ADMIN_EMAIL_PREVIEW%%</strong> (%%MCP_ADMIN_AUTH_BADGE_PREVIEW%%).</p>
+          <p><a href="%%MCP_ADMIN_LOGOUT_PATH_PREVIEW%%">Sign out</a></p>
+        </main>
+      </noscript>
+    </div>
+    <script type="module" src="/src/entries/skills-admin.main.ts"></script>
+  </body>
+</html>
