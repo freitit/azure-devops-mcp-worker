@@ -1,7 +1,7 @@
 /**
  * @description Technology-agnostic domain services barrel export.
  */
-export { spotlightContent, createTextResult, createErrorResult } from "./spotlight.service";
+export { spotlightContent, createTextResult, createTrustedTextResult, createErrorResult } from "./spotlight.service";
 export { escapeHtml } from "./html.util";
 export { formatFileDiffFromBlocks, normalizeLineDiffBlockChangeType } from "./pull-request-diff.service";
 export {

@@ -43,6 +43,24 @@ export function createTextResult(content: string, source: string): McpToolResult
 }
 
 /**
+ * @description Creates a standard Model Context Protocol (MCP) text result for trusted server-authored,
+ * administrator-managed content (such as D1-backed MCP skills) without Spotlighting untrusted-content delimiters.
+ * External Azure DevOps data must continue using `createTextResult`.
+ * @param content Trusted text payload authored and governed by server administrators.
+ * @returns An MCP tool result containing the raw text content.
+ */
+export function createTrustedTextResult(content: string): McpToolResult {
+  return {
+    content: [
+      {
+        type: "text",
+        text: content,
+      },
+    ],
+  };
+}
+
+/**
  * @description Creates a standard Model Context Protocol (MCP) error tool result with `isError: true`.
  * @param message Human-readable error message explaining why the tool invocation failed or was denied.
  * @returns An MCP tool result flagged with `isError: true`.

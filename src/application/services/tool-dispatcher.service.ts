@@ -1,20 +1,26 @@
+import { SKILL_FALLBACK_TOOL_ERROR_MESSAGES, SkillFallbackToolName } from "../../domain/constants/mcp-tool.constants";
+import { SKILL_ENTRY_FILE_NAME } from "../../domain/constants/skill.constants";
 import type { IAzureDevOpsClient } from "../../domain/contracts/azure-devops-client.contract";
 import type { McpToolResult } from "../../domain/models/mcp-tool.model";
-import { createErrorResult, createTextResult } from "../../domain/services/spotlight.service";
+import { buildSkillResourceUri, normalizeSkillFilePath, normalizeSkillSlug, parseSkillResourceUri } from "../../domain/services/skill-frontmatter.service";
+import { createErrorResult, createTextResult, createTrustedTextResult } from "../../domain/services/spotlight.service";
 import type { HitlOrchestratorService } from "./hitl-orchestrator.service";
+import type { SkillManagementService } from "./skill-management.service";
 
 /**
- * @description Application service responsible for dispatching tool calls to read operations or staging write operations.
+ * @description Application service responsible for dispatching tool calls to read operations, fallback skill operations, or staging write operations.
  */
 export class ToolDispatcherService {
   /**
    * @description Initializes a new ToolDispatcherService instance.
    * @param azureDevOpsClient Azure DevOps client port for executing read operations and fetching entity context.
    * @param hitlOrchestrator Service orchestrating Human-in-the-Loop staging and approvals for write tools.
+   * @param skillManagementService Optional service serving dynamic D1-backed workflow skills for fallback skill tools.
    */
   public constructor(
     private readonly azureDevOpsClient: IAzureDevOpsClient,
     private readonly hitlOrchestrator: HitlOrchestratorService,
+    private readonly skillManagementService?: SkillManagementService,
   ) {}
 
   /**
@@ -439,8 +445,117 @@ export class ToolDispatcherService {
         return createTextResult(log, "build log");
       }
 
+      case SkillFallbackToolName.SkillList:
+        return this.executeSkillList();
+
+      case SkillFallbackToolName.SkillRead:
+        return this.executeSkillRead(toolArguments);
+
       default:
         return createErrorResult(`Tool '${toolName}' not implemented`);
     }
+  }
+
+  /**
+   * @description Lists all enabled dynamic D1-backed skills with lightweight progressive-disclosure metadata
+   * (excluding raw Markdown file contents) as a trusted server-authored tool result.
+   * @returns Promise resolving to an MCP tool result containing the JSON skill catalog, or an error if skills are unconfigured.
+   */
+  private async executeSkillList(): Promise<McpToolResult> {
+    if (!this.skillManagementService) {
+      return createErrorResult(SKILL_FALLBACK_TOOL_ERROR_MESSAGES.SERVICE_UNAVAILABLE);
+    }
+
+    const enabledSkills = await this.skillManagementService.listEnabledSkills();
+    const sortedSkills = [...enabledSkills].sort((leftSkill, rightSkill) => leftSkill.slug.localeCompare(rightSkill.slug, "en"));
+
+    const catalogEntries = sortedSkills.map((skillSummary) => ({
+      slug: skillSummary.slug,
+      name: skillSummary.name,
+      description: skillSummary.description,
+      entryFile: SKILL_ENTRY_FILE_NAME,
+      files: [...skillSummary.files]
+        .sort((leftFile, rightFile) => leftFile.relativePath.localeCompare(rightFile.relativePath, "en"))
+        .map((fileMetadata) => ({
+          path: fileMetadata.relativePath,
+          uri: buildSkillResourceUri(skillSummary.slug, fileMetadata.relativePath),
+          mimeType: fileMetadata.mimeType,
+          sizeBytes: fileMetadata.sizeBytes,
+        })),
+    }));
+
+    return createTrustedTextResult(JSON.stringify({ skills: catalogEntries }, null, 2));
+  }
+
+  /**
+   * @description Reads the `SKILL.md` entrypoint or a supporting reference file for an enabled skill
+   * using either `slug` (with optional `path`) or a canonical `skill://` `uri`, enforcing traversal guards
+   * and returning trusted server-authored content without Spotlighting delimiters.
+   * @param toolArguments Tool arguments containing `slug`, optional `path`, or `uri`.
+   * @returns Promise resolving to the raw file content or an actionable error result (`isError: true`).
+   */
+  private async executeSkillRead(toolArguments: Record<string, unknown>): Promise<McpToolResult> {
+    if (!this.skillManagementService) {
+      return createErrorResult(SKILL_FALLBACK_TOOL_ERROR_MESSAGES.SERVICE_UNAVAILABLE);
+    }
+
+    const rawSlug = typeof toolArguments.slug === "string" ? toolArguments.slug.trim() : "";
+    const rawPath = typeof toolArguments.path === "string" ? toolArguments.path.trim() : "";
+    const rawUri = typeof toolArguments.uri === "string" ? toolArguments.uri.trim() : "";
+
+    if (!rawSlug && !rawUri) {
+      return createErrorResult(SKILL_FALLBACK_TOOL_ERROR_MESSAGES.SLUG_OR_URI_REQUIRED);
+    }
+
+    let targetUri: string;
+    if (rawUri) {
+      const parsedUri = parseSkillResourceUri(rawUri);
+      if (!parsedUri) {
+        return createErrorResult(SKILL_FALLBACK_TOOL_ERROR_MESSAGES.INVALID_SKILL_URI);
+      }
+
+      if (rawSlug) {
+        let normalizedSlug: string;
+        try {
+          normalizedSlug = normalizeSkillSlug(rawSlug);
+        } catch (validationError: unknown) {
+          return createErrorResult(validationError instanceof Error ? validationError.message : String(validationError));
+        }
+
+        if (normalizedSlug !== parsedUri.slug) {
+          return createErrorResult(SKILL_FALLBACK_TOOL_ERROR_MESSAGES.CONFLICTING_SKILL_IDENTIFIERS);
+        }
+      }
+
+      if (rawPath) {
+        let normalizedPath: string;
+        try {
+          normalizedPath = normalizeSkillFilePath(rawPath);
+        } catch (validationError: unknown) {
+          return createErrorResult(validationError instanceof Error ? validationError.message : String(validationError));
+        }
+
+        if (normalizedPath !== parsedUri.relativePath) {
+          return createErrorResult(SKILL_FALLBACK_TOOL_ERROR_MESSAGES.CONFLICTING_SKILL_IDENTIFIERS);
+        }
+      }
+
+      targetUri = buildSkillResourceUri(parsedUri.slug, parsedUri.relativePath);
+    } else {
+      try {
+        const normalizedSlug = normalizeSkillSlug(rawSlug);
+        const normalizedPath = normalizeSkillFilePath(rawPath || SKILL_ENTRY_FILE_NAME);
+        targetUri = buildSkillResourceUri(normalizedSlug, normalizedPath);
+      } catch (validationError: unknown) {
+        return createErrorResult(validationError instanceof Error ? validationError.message : String(validationError));
+      }
+    }
+
+    const resource = await this.skillManagementService.readEnabledResource(targetUri);
+    if (!resource) {
+      return createErrorResult(`Skill resource '${targetUri}' was not found or is disabled. Call ${SkillFallbackToolName.SkillList} to inspect available enabled skills.`);
+    }
+
+    return createTrustedTextResult(resource.text);
   }
 }

@@ -1,7 +1,21 @@
+import type { McpToolAvailabilityPolicy } from "../constants/mcp-tool.constants";
+
 /**
  * @description Required OAuth 2.1 scope level for invoking an MCP tool.
  */
 export type McpToolRequiredScope = "mcp:read" | "mcp:write";
+
+/**
+ * @description Filtering context controlling which conditional MCP tools are included in `tools/list`.
+ */
+export interface McpToolFilterContext {
+  /**
+   * @description Whether fallback skill discovery/read tools (`skill_list`, `skill_read`) should be included
+   * in the active tool list (`true` for legacy `2025-11-25` clients and `2026-07-28` clients that do not declare
+   * the `io.modelcontextprotocol/skills` extension; `false` for `2026-07-28` clients declaring native skills support).
+   */
+  includeSkillFallbackTools: boolean;
+}
 
 /**
  * @description Behavioral annotation hints describing an MCP tool's side effects and interaction model.
@@ -142,6 +156,11 @@ export interface McpToolDefinition {
    * @description Minimum OAuth 2.1 scope required to invoke this tool.
    */
   requiredScope: McpToolRequiredScope;
+
+  /**
+   * @description Optional availability policy gating whether this tool is advertised for a given protocol/capability context.
+   */
+  availabilityPolicy?: McpToolAvailabilityPolicy;
 }
 
 /**

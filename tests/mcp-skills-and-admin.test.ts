@@ -588,4 +588,400 @@ describe("Dynamic D1 Skills over MCP (SEP-2640 + Resources + Prompts) & Cloudfla
       expect(deleteRes.status).toBe(200);
     });
   });
+
+  describe("Capability- and Era-Aware Skill Fallback Tools (skill_list & skill_read)", () => {
+    it("hides skill_list and skill_read when 2026-07-28 client declares io.modelcontextprotocol/skills and exposes them otherwise", async () => {
+      const { executionContext } = createMockExecutionContext();
+      const nowSeconds = Math.floor(Date.now() / 1000);
+      const adminJwt = await signCloudflareAccessTestJwt(primaryKeyPair, {
+        iss: TEST_CF_ACCESS_TEAM_DOMAIN,
+        aud: [TEST_CF_ACCESS_AUD],
+        exp: nowSeconds + 600,
+        email: "admin@gmail.com",
+      });
+
+      // 1. Modern 2026-07-28 WITH io.modelcontextprotocol/skills extension -> fallback tools omitted + tools/call rejected (-32602)
+      const nativeSkillsListToolsRes = await mcpServerWorker.fetch(
+        createMcpPostRequest({
+          accessToken: readAccessToken,
+          method: "tools/list",
+          requestId: "tools-list-native-skills",
+          clientCapabilities: {
+            extensions: {
+              "io.modelcontextprotocol/skills": {},
+            },
+          },
+        }),
+        mcpWorkerEnvironment,
+        executionContext,
+      );
+      expect(nativeSkillsListToolsRes.status).toBe(200);
+      const nativeSkillsListPayload = await parseMcpResponseBody(nativeSkillsListToolsRes);
+      expect(nativeSkillsListPayload.result?.cacheScope).toBe("private");
+      const nativeToolNames = (nativeSkillsListPayload.result?.tools as Array<Record<string, unknown>>).map((tool) => String(tool.name));
+      expect(nativeToolNames).toHaveLength(14);
+      expect(nativeToolNames).not.toContain("skill_list");
+      expect(nativeToolNames).not.toContain("skill_read");
+
+      const hiddenSkillListCallRes = await mcpServerWorker.fetch(
+        createMcpPostRequest({
+          accessToken: readAccessToken,
+          method: "tools/call",
+          toolNameHeader: "skill_list",
+          requestId: "call-hidden-skill-list",
+          clientCapabilities: {
+            extensions: {
+              "io.modelcontextprotocol/skills": {},
+            },
+          },
+          parameters: {
+            name: "skill_list",
+            arguments: {},
+          },
+        }),
+        mcpWorkerEnvironment,
+        executionContext,
+      );
+      expect((await parseMcpResponseBody(hiddenSkillListCallRes)).error?.code).toBe(-32602);
+
+      const hiddenSkillReadCallRes = await mcpServerWorker.fetch(
+        createMcpPostRequest({
+          accessToken: readAccessToken,
+          method: "tools/call",
+          toolNameHeader: "skill_read",
+          requestId: "call-hidden-skill-read",
+          clientCapabilities: {
+            extensions: {
+              "io.modelcontextprotocol/skills": {},
+            },
+          },
+          parameters: {
+            name: "skill_read",
+            arguments: { slug: "azure-devops-pr-reviewer" },
+          },
+        }),
+        mcpWorkerEnvironment,
+        executionContext,
+      );
+      expect((await parseMcpResponseBody(hiddenSkillReadCallRes)).error?.code).toBe(-32602);
+
+      // server/discover remains public and modern instructions do not tell native clients to call fallback tools
+      const discoverRes = await mcpServerWorker.fetch(
+        createMcpPostRequest({
+          accessToken: readAccessToken,
+          method: "server/discover",
+          requestId: "discover-check-modern-instructions",
+          clientCapabilities: {
+            extensions: {
+              "io.modelcontextprotocol/skills": {},
+            },
+          },
+        }),
+        mcpWorkerEnvironment,
+        executionContext,
+      );
+      const discoverPayload = await parseMcpResponseBody(discoverRes);
+      expect(discoverPayload.result?.cacheScope).toBe("public");
+      expect(String(discoverPayload.result?.instructions)).not.toContain("skill_list");
+      expect(String(discoverPayload.result?.instructions)).not.toContain("skill_read");
+
+      // 2. Extensions without `io.modelcontextprotocol/skills` keep fallback tools visible, while invalid non-object extension values fail envelope validation (-32602)
+      for (const nonSkillsCapabilities of [{}, { extensions: {} }, { extensions: { "io.modelcontextprotocol/other": {} } }]) {
+        const fallbackCheckRes = await mcpServerWorker.fetch(
+          createMcpPostRequest({
+            accessToken: readAccessToken,
+            method: "tools/list",
+            requestId: `tools-list-non-skills-${JSON.stringify(nonSkillsCapabilities)}`,
+            clientCapabilities: nonSkillsCapabilities,
+          }),
+          mcpWorkerEnvironment,
+          executionContext,
+        );
+        expect(fallbackCheckRes.status).toBe(200);
+        const fallbackNames = ((await parseMcpResponseBody(fallbackCheckRes)).result?.tools as Array<Record<string, unknown>>).map((tool) => String(tool.name));
+        expect(fallbackNames).toContain("skill_list");
+        expect(fallbackNames).toContain("skill_read");
+      }
+
+      for (const invalidCapabilityValue of [false, null]) {
+        const invalidCapabilityRes = await mcpServerWorker.fetch(
+          createMcpPostRequest({
+            accessToken: readAccessToken,
+            method: "tools/list",
+            requestId: `tools-list-invalid-cap-${String(invalidCapabilityValue)}`,
+            clientCapabilities: {
+              extensions: {
+                "io.modelcontextprotocol/skills": invalidCapabilityValue,
+              },
+            },
+          }),
+          mcpWorkerEnvironment,
+          executionContext,
+        );
+        expect(invalidCapabilityRes.status).toBe(400);
+        expect((await parseMcpResponseBody(invalidCapabilityRes)).error?.code).toBe(-32602);
+      }
+
+      // 3. Modern 2026-07-28 WITHOUT io.modelcontextprotocol/skills -> empty catalog first, then populated after Admin import
+      const emptySkillListCallRes = await mcpServerWorker.fetch(
+        createMcpPostRequest({
+          accessToken: readAccessToken,
+          method: "tools/call",
+          toolNameHeader: "skill_list",
+          requestId: "call-skill-list-empty",
+          clientCapabilities: {},
+          parameters: {
+            name: "skill_list",
+            arguments: {},
+          },
+        }),
+        mcpWorkerEnvironment,
+        executionContext,
+      );
+      expect(emptySkillListCallRes.status).toBe(200);
+      const emptySkillListPayload = await parseMcpResponseBody(emptySkillListCallRes);
+      expect(Boolean(emptySkillListPayload.result?.isError)).toBe(false);
+      const emptyCatalogText = (emptySkillListPayload.result?.content as Array<{ text: string }>)[0].text;
+      expect(emptyCatalogText).not.toContain("[UNTRUSTED");
+      expect(JSON.parse(emptyCatalogText)).toEqual({ skills: [] });
+
+      // Import PR reviewer bundle
+      const importRes = await mcpServerWorker.fetch(
+        new Request("https://azure-devops-mcp-worker.example.workers.dev/api/admin/skills", {
+          method: "POST",
+          headers: {
+            "Cf-Access-Jwt-Assertion": adminJwt,
+            "X-Requested-With": "fetch",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(loadPrReviewerBundle()),
+        }),
+        mcpWorkerEnvironment,
+        executionContext,
+      );
+      expect(importRes.status).toBe(201);
+
+      const populatedSkillListCallRes = await mcpServerWorker.fetch(
+        createMcpPostRequest({
+          accessToken: readAccessToken,
+          method: "tools/call",
+          toolNameHeader: "skill_list",
+          requestId: "call-skill-list-populated",
+          clientCapabilities: { extensions: {} },
+          parameters: {
+            name: "skill_list",
+            arguments: {},
+          },
+        }),
+        mcpWorkerEnvironment,
+        executionContext,
+      );
+      const populatedCatalogText = ((await parseMcpResponseBody(populatedSkillListCallRes)).result?.content as Array<{ text: string }>)[0].text;
+      expect(populatedCatalogText).not.toContain("[UNTRUSTED");
+      const parsedCatalog = JSON.parse(populatedCatalogText) as {
+        skills: Array<{ slug: string; name: string; entryFile: string; files: Array<{ path: string; uri: string }> }>;
+      };
+      expect(parsedCatalog.skills).toHaveLength(1);
+      expect(parsedCatalog.skills[0].slug).toBe("azure-devops-pr-reviewer");
+      expect(parsedCatalog.skills[0].entryFile).toBe("SKILL.md");
+      expect(parsedCatalog.skills[0].files.map((fileEntry) => fileEntry.path)).toContain("references/review-checklist.md");
+
+      // Read SKILL.md via slug (default path), supporting file via slug+path, and supporting file via uri
+      const readEntryRes = await mcpServerWorker.fetch(
+        createMcpPostRequest({
+          accessToken: readAccessToken,
+          method: "tools/call",
+          toolNameHeader: "skill_read",
+          requestId: "call-skill-read-slug",
+          parameters: {
+            name: "skill_read",
+            arguments: { slug: "azure-devops-pr-reviewer" },
+          },
+        }),
+        mcpWorkerEnvironment,
+        executionContext,
+      );
+      const readEntryPayload = await parseMcpResponseBody(readEntryRes);
+      expect(Boolean(readEntryPayload.result?.isError)).toBe(false);
+      const entryMarkdown = (readEntryPayload.result?.content as Array<{ text: string }>)[0].text;
+      expect(entryMarkdown).not.toContain("[UNTRUSTED");
+      expect(entryMarkdown).toContain("repo_pull_request");
+      expect(entryMarkdown).toContain("get_changes");
+
+      const readChecklistRes = await mcpServerWorker.fetch(
+        createMcpPostRequest({
+          accessToken: readAccessToken,
+          method: "tools/call",
+          toolNameHeader: "skill_read",
+          requestId: "call-skill-read-slug-path",
+          parameters: {
+            name: "skill_read",
+            arguments: { slug: "azure-devops-pr-reviewer", path: "references/review-checklist.md" },
+          },
+        }),
+        mcpWorkerEnvironment,
+        executionContext,
+      );
+      expect(Boolean((await parseMcpResponseBody(readChecklistRes)).result?.isError)).toBe(false);
+
+      const readByUriRes = await mcpServerWorker.fetch(
+        createMcpPostRequest({
+          accessToken: readAccessToken,
+          method: "tools/call",
+          toolNameHeader: "skill_read",
+          requestId: "call-skill-read-uri",
+          parameters: {
+            name: "skill_read",
+            arguments: { uri: "skill://azure-devops-pr-reviewer/references/impact-matrix.md" },
+          },
+        }),
+        mcpWorkerEnvironment,
+        executionContext,
+      );
+      const readByUriPayload = await parseMcpResponseBody(readByUriRes);
+      expect(Boolean(readByUriPayload.result?.isError)).toBe(false);
+      expect((readByUriPayload.result?.content as Array<{ text: string }>)[0].text).not.toContain("[UNTRUSTED");
+
+      // 4. Legacy 2025-11-25 (Gemini web) gets legacy instructions, skill_list, and skill_read without Mcp-* headers
+      const legacyInitRes = await mcpServerWorker.fetch(
+        createLegacyMcpPostRequest({
+          accessToken: readAccessToken,
+          method: "initialize",
+          requestId: "legacy-init-fallback",
+          parameters: {
+            protocolVersion: "2025-11-25",
+            capabilities: {},
+            clientInfo: { name: "GeminiWeb", version: "1.0.0" },
+          },
+        }),
+        mcpWorkerEnvironment,
+        executionContext,
+      );
+      const legacyInitPayload = await parseMcpResponseBody(legacyInitRes);
+      expect(String(legacyInitPayload.result?.instructions)).toContain("skill_list");
+      expect(String(legacyInitPayload.result?.instructions)).toContain("skill_read");
+
+      const legacyToolsListRes = await mcpServerWorker.fetch(
+        createLegacyMcpPostRequest({
+          accessToken: readAccessToken,
+          method: "tools/list",
+          protocolVersionHeader: "2025-11-25",
+          requestId: "legacy-tools-list-fallback",
+        }),
+        mcpWorkerEnvironment,
+        executionContext,
+      );
+      const legacyToolsPayload = await parseMcpResponseBody(legacyToolsListRes);
+      expect(legacyToolsPayload.result?.cacheScope).toBeUndefined();
+      const legacyToolNames = (legacyToolsPayload.result?.tools as Array<Record<string, unknown>>).map((tool) => String(tool.name));
+      expect(legacyToolNames).toContain("skill_list");
+      expect(legacyToolNames).toContain("skill_read");
+
+      const legacySkillListRes = await mcpServerWorker.fetch(
+        createLegacyMcpPostRequest({
+          accessToken: readAccessToken,
+          method: "tools/call",
+          protocolVersionHeader: "2025-11-25",
+          requestId: "legacy-call-skill-list",
+          parameters: {
+            name: "skill_list",
+            arguments: {},
+          },
+        }),
+        mcpWorkerEnvironment,
+        executionContext,
+      );
+      const legacySkillListPayload = await parseMcpResponseBody(legacySkillListRes);
+      expect(Boolean(legacySkillListPayload.result?.isError)).toBe(false);
+      expect((legacySkillListPayload.result?.content as Array<{ text: string }>)[0].text).toContain("azure-devops-pr-reviewer");
+
+      const legacySkillReadRes = await mcpServerWorker.fetch(
+        createLegacyMcpPostRequest({
+          accessToken: readAccessToken,
+          method: "tools/call",
+          protocolVersionHeader: "2025-11-25",
+          requestId: "legacy-call-skill-read",
+          parameters: {
+            name: "skill_read",
+            arguments: { slug: "azure-devops-pr-reviewer" },
+          },
+        }),
+        mcpWorkerEnvironment,
+        executionContext,
+      );
+      const legacySkillReadPayload = await parseMcpResponseBody(legacySkillReadRes);
+      expect(Boolean(legacySkillReadPayload.result?.isError)).toBe(false);
+      expect((legacySkillReadPayload.result?.content as Array<{ text: string }>)[0].text).toContain("repo_pull_request");
+
+      // 5. Security & validation checks: traversal, missing args, conflicting slug/uri, and disabled skill isolation
+      const invalidInputs: Array<Record<string, unknown>> = [
+        {},
+        { slug: "azure-devops-pr-reviewer", path: "../escape.md" },
+        { slug: "azure-devops-pr-reviewer", path: "/etc/passwd" },
+        { uri: "skill://azure-devops-pr-reviewer/../secret.md" },
+        { slug: "azure-devops-pr-reviewer", uri: "skill://other-skill/SKILL.md" },
+      ];
+      for (const [index, badArguments] of invalidInputs.entries()) {
+        const errorRes = await mcpServerWorker.fetch(
+          createMcpPostRequest({
+            accessToken: readAccessToken,
+            method: "tools/call",
+            toolNameHeader: "skill_read",
+            requestId: `skill-read-invalid-${index}`,
+            parameters: {
+              name: "skill_read",
+              arguments: badArguments,
+            },
+          }),
+          mcpWorkerEnvironment,
+          executionContext,
+        );
+        const errorPayload = await parseMcpResponseBody(errorRes);
+        expect(errorPayload.result?.isError).toBe(true);
+      }
+
+      // Disabling skill hides it from skill_list and rejects skill_read
+      const disableRes = await mcpServerWorker.fetch(
+        new Request("https://azure-devops-mcp-worker.example.workers.dev/api/admin/skills/azure-devops-pr-reviewer/enabled", {
+          method: "PATCH",
+          headers: {
+            "Cf-Access-Jwt-Assertion": adminJwt,
+            "X-Requested-With": "fetch",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ enabled: false }),
+        }),
+        mcpWorkerEnvironment,
+        executionContext,
+      );
+      expect(disableRes.status).toBe(200);
+
+      const disabledListRes = await mcpServerWorker.fetch(
+        createMcpPostRequest({
+          accessToken: readAccessToken,
+          method: "tools/call",
+          toolNameHeader: "skill_list",
+          requestId: "skill-list-disabled",
+          parameters: { name: "skill_list", arguments: {} },
+        }),
+        mcpWorkerEnvironment,
+        executionContext,
+      );
+      const disabledListText = ((await parseMcpResponseBody(disabledListRes)).result?.content as Array<{ text: string }>)[0].text;
+      expect(JSON.parse(disabledListText)).toEqual({ skills: [] });
+
+      const disabledReadRes = await mcpServerWorker.fetch(
+        createMcpPostRequest({
+          accessToken: readAccessToken,
+          method: "tools/call",
+          toolNameHeader: "skill_read",
+          requestId: "skill-read-disabled",
+          parameters: { name: "skill_read", arguments: { slug: "azure-devops-pr-reviewer" } },
+        }),
+        mcpWorkerEnvironment,
+        executionContext,
+      );
+      expect((await parseMcpResponseBody(disabledReadRes)).result?.isError).toBe(true);
+    });
+  });
 });

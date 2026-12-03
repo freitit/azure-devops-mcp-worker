@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { SkillManagementService } from "../../application/services/skill-management.service";
 import type { ToolDispatcherService } from "../../application/services/tool-dispatcher.service";
 import type { ToolRegistryService } from "../../application/services/tool-registry.service";
-import { SKILL_ENTRY_FILE_NAME } from "../../domain/constants/skill.constants";
+import { SKILL_ENTRY_FILE_NAME, SKILL_EXTENSION_ID } from "../../domain/constants/skill.constants";
 import type { AuthenticatedUserProps, McpWorkerEnvironment } from "../../domain/models/environment.model";
 import type { SkillSummaryRecord } from "../../domain/models/skill.model";
 import { buildSkillResourceUri } from "../../domain/services/skill-frontmatter.service";
@@ -21,10 +21,13 @@ import {
   JsonRpcProtocolErrorCode,
   MAX_INSPECTED_JSON_RPC_BODY_BYTES,
   MCP_CACHE_HINT_TTL_MILLISECONDS,
+  MCP_CACHE_SCOPE_PRIVATE,
   MCP_CACHE_SCOPE_PUBLIC,
   MCP_CORS_MAX_AGE_SECONDS,
+  MCP_META_CLIENT_CAPABILITIES_KEY,
   MCP_PROTOCOL_ERROR_MESSAGES,
   MCP_SERVER_INSTRUCTIONS,
+  MCP_SERVER_INSTRUCTIONS_LEGACY,
   MCP_SERVER_NAME,
   MCP_SERVER_TITLE,
   MCP_SERVER_VERSION,
@@ -210,6 +213,8 @@ export class McpProtocolController {
     const allowedOriginHostnames = this.resolveAllowedOriginHostnames(request, environment);
     const corsOptions = this.resolveCorsOptions(request, environment);
 
+    let inspectedBody: unknown = dispatchContext?.parsedBody;
+
     if (request.method.toUpperCase() === "POST") {
       // Enforce Media Type check before transport Accept negotiation so non-JSON POSTs always return 415 instead of 406.
       if (!isJsonContentType(request.headers.get("content-type"))) {
@@ -220,9 +225,12 @@ export class McpProtocolController {
         );
       }
 
+      if (inspectedBody === undefined) {
+        inspectedBody = await this.readBoundedJsonBody(request);
+      }
+
       // Reject JSON-RPC batch arrays on both 2026-07-28 and 2025-11-25 to enforce protocol compliance and close scope bypasses.
-      const isBatchPayload = dispatchContext?.parsedBody !== undefined ? Array.isArray(dispatchContext.parsedBody) : await this.inspectBoundedBatchArray(request);
-      if (isBatchPayload) {
+      if (Array.isArray(inspectedBody)) {
         return this.applyStrictCorsHeaders(
           this.createJsonRpcProtocolErrorResponse(HttpProtocolStatusCode.BadRequest, JsonRpcProtocolErrorCode.InvalidRequest, MCP_PROTOCOL_ERROR_MESSAGES.JSON_RPC_BATCH_NOT_SUPPORTED),
           request,
@@ -231,13 +239,25 @@ export class McpProtocolController {
       }
     }
 
+    const clientDeclaresNativeSkillsExtension = this.hasNativeSkillsClientCapability(inspectedBody);
+
     // Preload lightweight enabled skill metadata once per request (no file text bodies) for deterministic capabilities and discovery.
     const enabledSkills = skillManagementService ? await skillManagementService.listEnabledSkills() : [];
 
     // Construct a dual-protocol stateless handler selecting era-scoped supportedProtocolVersions per request.
     const statelessHandler = createMcpHandler(
       (requestContext: McpRequestContext) =>
-        this.createMcpServer(requestContext.era, requestUrl.origin, toolDispatcher, toolRegistry, enabledToolsets, dispatchContext, skillManagementService, enabledSkills),
+        this.createMcpServer(
+          requestContext.era,
+          requestUrl.origin,
+          toolDispatcher,
+          toolRegistry,
+          enabledToolsets,
+          dispatchContext,
+          skillManagementService,
+          enabledSkills,
+          clientDeclaresNativeSkillsExtension,
+        ),
       {
         route: CANONICAL_MCP_ROUTE_PATH,
         legacy: "stateless",
@@ -287,24 +307,53 @@ export class McpProtocolController {
   }
 
   /**
-   * @description Safely inspects an unparsed `POST /mcp` request body up to `MAX_INSPECTED_JSON_RPC_BODY_BYTES`
-   * on a cloned stream to detect disallowed JSON-RPC batch arrays without consuming the original request body.
-   * Oversized, empty, or malformed JSON payloads return `false` so downstream handlers emit `413` or `-32700`.
-   * @param request Incoming HTTP `POST` request.
-   * @returns Promise resolving to `true` when the parsed JSON root value is an Array; `false` otherwise.
+   * @description Checks whether an unknown runtime value is a non-null, non-array plain object record.
+   * @param value Candidate value to inspect.
+   * @returns `true` when `value` is a plain object record; `false` otherwise.
    */
-  private async inspectBoundedBatchArray(request: Request): Promise<boolean> {
+  private isPlainRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+
+  /**
+   * @description Determines whether a parsed JSON-RPC request explicitly declares the SEP-2640
+   * `io.modelcontextprotocol/skills` extension inside `params._meta["io.modelcontextprotocol/clientCapabilities"].extensions`.
+   * @param parsedBody Pre-parsed JSON-RPC request payload.
+   * @returns `true` when `extensions["io.modelcontextprotocol/skills"]` is a plain object; `false` otherwise.
+   */
+  private hasNativeSkillsClientCapability(parsedBody: unknown): boolean {
+    if (!this.isPlainRecord(parsedBody) || !this.isPlainRecord(parsedBody.params) || !this.isPlainRecord(parsedBody.params._meta)) {
+      return false;
+    }
+
+    const clientCapabilities = parsedBody.params._meta[MCP_META_CLIENT_CAPABILITIES_KEY];
+    if (!this.isPlainRecord(clientCapabilities) || !this.isPlainRecord(clientCapabilities.extensions)) {
+      return false;
+    }
+
+    return this.isPlainRecord(clientCapabilities.extensions[SKILL_EXTENSION_ID]);
+  }
+
+  /**
+   * @description Safely inspects an unparsed `POST /mcp` request body up to `MAX_INSPECTED_JSON_RPC_BODY_BYTES`
+   * on a cloned stream to detect disallowed JSON-RPC batch arrays and extract `_meta` capabilities
+   * without consuming the original request body. Oversized, empty, or malformed JSON payloads return `undefined`
+   * so downstream handlers emit `413` or `-32700`.
+   * @param request Incoming HTTP `POST` request.
+   * @returns Promise resolving to the parsed JSON value when valid and within limits, or `undefined` otherwise.
+   */
+  private async readBoundedJsonBody(request: Request): Promise<unknown> {
     const rawContentLength = request.headers.get("content-length");
     if (rawContentLength !== null) {
       const declaredContentLength = Number(rawContentLength);
       if (Number.isFinite(declaredContentLength) && declaredContentLength > MAX_INSPECTED_JSON_RPC_BODY_BYTES) {
-        return false;
+        return undefined;
       }
     }
 
     const clonedRequest = request.clone();
     if (clonedRequest.body === null) {
-      return false;
+      return undefined;
     }
 
     const streamReader = clonedRequest.body.getReader();
@@ -331,25 +380,24 @@ export class McpProtocolController {
         decodedText += textDecoder.decode(streamChunk, { stream: true });
       }
     } catch {
-      return false;
+      return undefined;
     } finally {
       streamReader.releaseLock();
     }
 
     if (exceededLimit) {
-      return false;
+      return undefined;
     }
 
     try {
       decodedText += textDecoder.decode();
       if (decodedText.length === 0) {
-        return false;
+        return undefined;
       }
 
-      const parsedValue: unknown = JSON.parse(decodedText);
-      return Array.isArray(parsedValue);
+      return JSON.parse(decodedText) as unknown;
     } catch {
-      return false;
+      return undefined;
     }
   }
 
@@ -572,7 +620,7 @@ export class McpProtocolController {
 
   /**
    * @description Instantiates a fresh stateless `McpServer` tailored to the classified protocol era (`modern` `2026-07-28`
-   * or `legacy` `2025-11-25`) and populated with server metadata, icons, usage instructions, active domain tools,
+   * or `legacy` `2025-11-25`) and populated with server metadata, icons, usage instructions, capability-filtered domain tools,
    * SEP-2640 Skills (`io.modelcontextprotocol/skills`), `skill://` resources, and skill-backed MCP prompts.
    * @param protocolEra Protocol era classified for this request by `createMcpHandler`.
    * @param requestOrigin Origin URL of the incoming request used to build absolute server icon URLs.
@@ -582,6 +630,7 @@ export class McpProtocolController {
    * @param dispatchContext Optional per-request auth context and authInfo used for fail-closed caller identity resolution.
    * @param skillManagementService Optional application service managing dynamic skills in D1.
    * @param enabledSkills Preloaded lightweight metadata for active skills.
+   * @param clientDeclaresNativeSkillsExtension Whether the caller declared `io.modelcontextprotocol/skills` in request `_meta`.
    * @returns Configured `McpServer` instance ready to serve a single request exchange.
    */
   private createMcpServer(
@@ -593,7 +642,11 @@ export class McpProtocolController {
     dispatchContext?: McpRequestDispatchContext,
     skillManagementService?: SkillManagementService,
     enabledSkills: readonly SkillSummaryRecord[] = [],
+    clientDeclaresNativeSkillsExtension = false,
   ): McpServer {
+    const supportsNativeSkillsExtension = protocolEra === "modern" && clientDeclaresNativeSkillsExtension;
+    const includeSkillFallbackTools = Boolean(skillManagementService) && !supportsNativeSkillsExtension;
+
     // Isolate supportedProtocolVersions by era so `modern` serves strictly `2026-07-28` and `legacy` serves strictly `2025-11-25`.
     const serverOptions =
       protocolEra === "modern"
@@ -611,7 +664,8 @@ export class McpProtocolController {
               },
               "tools/list": {
                 ttlMs: MCP_CACHE_HINT_TTL_MILLISECONDS,
-                cacheScope: MCP_CACHE_SCOPE_PUBLIC,
+                // Vary tools/list cache per client capability set so fallback skill tools are never leaked or hidden across callers.
+                cacheScope: MCP_CACHE_SCOPE_PRIVATE,
               },
               "resources/list": {
                 ttlMs: MCP_SKILL_CACHE_HINT_TTL_MILLISECONDS,
@@ -629,7 +683,7 @@ export class McpProtocolController {
           }
         : {
             supportedProtocolVersions: [McpProtocolVersion.Legacy20251125],
-            instructions: MCP_SERVER_INSTRUCTIONS,
+            instructions: MCP_SERVER_INSTRUCTIONS_LEGACY,
             capabilities: {
               prompts: { listChanged: false },
               resources: { listChanged: false },
@@ -657,7 +711,7 @@ export class McpProtocolController {
       serverOptions,
     );
 
-    const toolDefinitions = toolRegistry.getToolDefinitions(enabledToolsets);
+    const toolDefinitions = toolRegistry.getToolDefinitions(enabledToolsets, { includeSkillFallbackTools });
 
     for (const toolDefinition of toolDefinitions) {
       const inputSchema = convertInputSchemaToZodObject(toolDefinition.inputSchema);

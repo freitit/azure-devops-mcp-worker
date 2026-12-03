@@ -152,7 +152,7 @@ describe("MCP 2026-07-28 Protocol, Transport, OAuth Resource Server & E2E Workfl
       });
     });
 
-    it("Case 2: tools/list returns deterministic alphabetical order, ttlMs >= 0, cacheScope, titles, annotations, and JSON Schema 2020-12", async () => {
+    it("Case 2: tools/list returns deterministic alphabetical order, ttlMs >= 0, private cacheScope, capability-filtered tools, titles, annotations, and JSON Schema 2020-12", async () => {
       const { executionContext } = createMockExecutionContext();
 
       const firstResponse = await mcpServerWorker.fetch(
@@ -182,11 +182,35 @@ describe("MCP 2026-07-28 Protocol, Transport, OAuth Resource Server & E2E Workfl
 
       expect(firstPayload.result?.resultType).toBe("complete");
       expect(Number(firstPayload.result?.ttlMs)).toBeGreaterThanOrEqual(0);
-      expect(firstPayload.result?.cacheScope).toBe("public");
+      expect(firstPayload.result?.cacheScope).toBe("private");
 
       const firstTools = firstPayload.result?.tools as Array<Record<string, unknown>>;
       const secondTools = secondPayload.result?.tools as Array<Record<string, unknown>>;
-      expect(firstTools).toHaveLength(14);
+      // Default 2026-07-28 requests without `io.modelcontextprotocol/skills` capability receive 14 core tools + 2 skill fallback tools.
+      expect(firstTools).toHaveLength(16);
+
+      // Clients explicitly declaring `io.modelcontextprotocol/skills` receive only the 14 core tools without skill_list/skill_read.
+      const nativeSkillsResponse = await mcpServerWorker.fetch(
+        createMcpPostRequest({
+          accessToken: readAccessToken,
+          method: "tools/list",
+          requestId: "list-native-skills",
+          clientCapabilities: {
+            extensions: {
+              "io.modelcontextprotocol/skills": {},
+            },
+          },
+        }),
+        mcpWorkerEnvironment,
+        executionContext,
+      );
+      expect(nativeSkillsResponse.status).toBe(200);
+      const nativeSkillsPayload = await parseMcpResponseBody(nativeSkillsResponse);
+      expect(nativeSkillsPayload.result?.cacheScope).toBe("private");
+      const nativeSkillTools = nativeSkillsPayload.result?.tools as Array<Record<string, unknown>>;
+      expect(nativeSkillTools).toHaveLength(14);
+      expect(nativeSkillTools.map((tool) => String(tool.name))).not.toContain("skill_list");
+      expect(nativeSkillTools.map((tool) => String(tool.name))).not.toContain("skill_read");
 
       const firstNames = firstTools.map((tool) => String(tool.name));
       const secondNames = secondTools.map((tool) => String(tool.name));
@@ -266,7 +290,7 @@ describe("MCP 2026-07-28 Protocol, Transport, OAuth Resource Server & E2E Workfl
       expect(response.status).toBe(200);
       const payload = await parseMcpResponseBody(response);
       const tools = payload.result?.tools as Array<Record<string, unknown>>;
-      expect(tools.map((tool) => tool.name)).toEqual(["action_get_status", "core_list_project_teams", "core_list_projects"]);
+      expect(tools.map((tool) => tool.name)).toEqual(["action_get_status", "core_list_project_teams", "core_list_projects", "skill_list", "skill_read"]);
 
       const emptyToolsetsEnvironment: McpWorkerEnvironment = {
         ...mcpWorkerEnvironment,
@@ -285,7 +309,26 @@ describe("MCP 2026-07-28 Protocol, Transport, OAuth Resource Server & E2E Workfl
       expect(emptyResponse.status).toBe(200);
       const emptyPayload = await parseMcpResponseBody(emptyResponse);
       const emptyTools = emptyPayload.result?.tools as Array<Record<string, unknown>>;
-      expect(emptyTools.map((tool) => tool.name)).toEqual(["action_get_status"]);
+      expect(emptyTools.map((tool) => tool.name)).toEqual(["action_get_status", "skill_list", "skill_read"]);
+
+      const emptyNativeSkillsResponse = await mcpServerWorker.fetch(
+        createMcpPostRequest({
+          accessToken: readAccessToken,
+          method: "tools/list",
+          requestId: "list-empty-toolsets-native-skills",
+          clientCapabilities: {
+            extensions: {
+              "io.modelcontextprotocol/skills": {},
+            },
+          },
+        }),
+        emptyToolsetsEnvironment,
+        executionContext,
+      );
+      expect(emptyNativeSkillsResponse.status).toBe(200);
+      const emptyNativeSkillsPayload = await parseMcpResponseBody(emptyNativeSkillsResponse);
+      const emptyNativeSkillsTools = emptyNativeSkillsPayload.result?.tools as Array<Record<string, unknown>>;
+      expect(emptyNativeSkillsTools.map((tool) => tool.name)).toEqual(["action_get_status"]);
     });
 
     it("Case 3: tools/call executes core_list_projects and returns Spotlighted complete result with isError omitted/false", async () => {

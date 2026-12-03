@@ -1,6 +1,7 @@
 /**
  * @description Domain constants barrel export.
  */
+export { McpToolAvailabilityPolicy, SKILL_FALLBACK_TOOL_ERROR_MESSAGES, SkillFallbackToolName } from "./mcp-tool.constants";
 export {
   AZURE_DEVOPS_PULL_REQUEST_API_VERSIONS,
   AzureDevOpsFileChangeType,

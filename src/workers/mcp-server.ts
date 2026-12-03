@@ -188,7 +188,7 @@ export function createMcpRouter(environment: McpWorkerEnvironment): Router {
   const hitlOrchestrator = new HitlOrchestratorService(actionRepository, telegramNotifier, azureDevOpsClient);
   const skillManagementService = new SkillManagementService(skillRepository);
   const toolRegistry = new ToolRegistryService();
-  const toolDispatcher = new ToolDispatcherService(azureDevOpsClient, hitlOrchestrator);
+  const toolDispatcher = new ToolDispatcherService(azureDevOpsClient, hitlOrchestrator, skillManagementService);
 
   const healthController = new HealthController();
   const telegramWebhookController = new TelegramWebhookController(hitlOrchestrator, actionRepository, telegramNotifier, verifySecretConstantTime);
