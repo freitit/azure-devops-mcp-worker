@@ -2,6 +2,7 @@ import { OAuthAuthorizationServer, type ValidatedAccessToken } from "@cloudflare
 import { WorkerEntrypoint } from "cloudflare:workers";
 import type { AuthenticatedUserProps, AuthWorkerEnvironment } from "../domain/models/environment.model";
 import { verifySecretConstantTime } from "../infrastructure/security/constant-time.util";
+import { UI_FONT_ROUTE_PREFIX } from "../presentation/constants/font-assets.constants";
 import { AUTHORIZATION_ENDPOINT_PATH, SUPPORTED_AUTHORIZATION_SCOPES, TOKEN_ENDPOINT_PATH } from "../presentation/constants/oauth-discovery.constants";
 import { HealthController } from "../presentation/controllers/health.controller";
 import { OAuthAuthorizeController } from "../presentation/controllers/oauth-authorize.controller";
@@ -67,6 +68,10 @@ export class AuthServerEntrypoint extends WorkerEntrypoint<AuthWorkerEnvironment
 
     if (requestUrl.pathname === "/logo.jpg" || requestUrl.pathname === "/logo.jpeg" || requestUrl.pathname === "/icon.jpg" || requestUrl.pathname === "/icon.jpeg") {
       return this.healthController.handleJpegLogo();
+    }
+
+    if (request.method === "GET" && requestUrl.pathname.startsWith(UI_FONT_ROUTE_PREFIX)) {
+      return this.healthController.handleFontAsset(requestUrl.pathname);
     }
 
     if (this.openIdDiscoveryController.matchesOpenIdConfigurationRequest(requestUrl, this.env.OAUTH_ISSUER)) {

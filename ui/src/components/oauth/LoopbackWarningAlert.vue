@@ -15,10 +15,12 @@ defineProps<LoopbackWarningAlertProps>();
 </script>
 
 <template>
-  <div role="alert" class="alert alert-warning alert-soft text-xs sm:text-sm leading-relaxed items-start">
-    <AlertTriangle class="size-4 shrink-0 mt-0.5" aria-hidden="true" />
+  <div role="alert" class="rounded-md border border-warning/30 border-l-2 border-l-warning bg-warning/8 px-3.5 py-2.5 flex items-start gap-2.5 text-xs leading-relaxed text-base-content/90">
+    <AlertTriangle class="size-4 text-warning shrink-0 mt-0.5" aria-hidden="true" />
     <span>
-      Warning: Redirect target is a local loopback address (<code class="px-1.5 py-0.5 rounded bg-warning/20 font-mono text-xs">{{ redirectHost }}</code
+      Warning: Redirect target is a local loopback address (<code class="mx-0.5 px-1.5 py-0.5 rounded bg-base-200 border border-base-300 font-mono text-[11px] text-base-content">{{
+        redirectHost
+      }}</code
       >). Ensure you initiated this login from a trusted local application.
     </span>
   </div>

@@ -3,12 +3,12 @@
  */
 export const UI_THEME_NAMES = {
   /**
-   * @description High-contrast dark slate theme aligned with the default Worker console aesthetic.
+   * @description High-contrast Carbon Graphite dark theme aligned with the Developer Workbench aesthetic.
    */
   DARK: "mcp-dark",
 
   /**
-   * @description Accessible high-contrast light slate theme for daytime environments.
+   * @description Accessible Warm Alabaster Paper light theme for daytime environments.
    */
   LIGHT: "mcp-light",
 } as const;

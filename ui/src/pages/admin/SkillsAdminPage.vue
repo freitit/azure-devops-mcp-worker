@@ -310,7 +310,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="min-h-screen bg-base-100 text-base-content mcp-surface-grid flex flex-col">
+  <div class="min-h-screen bg-base-100 text-base-content flex flex-col">
     <AdminNavbar
       :request-origin="bootstrapConfig.requestOrigin"
       :auth-mode-badge="bootstrapConfig.authModeBadge"
@@ -320,7 +320,7 @@ onMounted(() => {
       :enabled-skills-count="enabledSkillsCount"
       @toggle-theme="toggleTheme" />
 
-    <main class="flex-1 w-full max-w-[1380px] mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-[360px_minmax(0,1fr)] gap-5 items-start">
+    <main class="flex-1 w-full max-w-[1440px] mx-auto grid grid-cols-1 lg:grid-cols-[312px_minmax(0,1fr)] xl:grid-cols-[332px_minmax(0,1fr)]">
       <SkillSidebar
         :skills="skills"
         :active-slug="activeSlug"

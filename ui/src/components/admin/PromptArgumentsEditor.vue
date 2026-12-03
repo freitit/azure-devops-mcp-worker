@@ -126,18 +126,21 @@ function handleRawJsonInput(inputEvent: Event): void {
 </script>
 
 <template>
-  <div class="space-y-2.5">
+  <div class="space-y-3">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex items-center gap-2">
-        <span class="text-xs font-semibold text-base-content/85">Prompt Arguments</span>
-        <span class="badge badge-xs badge-ghost font-mono">{{ argumentCountLabel }}</span>
+        <span class="text-xs font-semibold text-base-content/90">Prompt Arguments</span>
+        <span class="font-mono tabular-nums text-xs text-base-content/55">{{ argumentCountLabel }}</span>
       </div>
 
-      <div role="tablist" class="tabs tabs-box tabs-xs bg-base-100 p-0.5">
+      <div role="tablist" class="inline-flex rounded-md border border-base-300 bg-base-200 p-0.5">
         <button
           type="button"
           role="tab"
-          :class="['tab gap-1 cursor-pointer', editorMode === PROMPT_ARGUMENT_EDITOR_MODES.VISUAL ? 'tab-active' : '']"
+          :class="[
+            'inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs transition-colors cursor-pointer',
+            editorMode === PROMPT_ARGUMENT_EDITOR_MODES.VISUAL ? 'bg-base-100 text-base-content font-medium shadow-xs' : 'text-base-content/60 hover:text-base-content',
+          ]"
           :disabled="jsonParseError !== null"
           @click="switchEditorMode(PROMPT_ARGUMENT_EDITOR_MODES.VISUAL)">
           <ListPlus class="size-3" aria-hidden="true" />
@@ -146,7 +149,10 @@ function handleRawJsonInput(inputEvent: Event): void {
         <button
           type="button"
           role="tab"
-          :class="['tab gap-1 cursor-pointer', editorMode === PROMPT_ARGUMENT_EDITOR_MODES.JSON ? 'tab-active' : '']"
+          :class="[
+            'inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs transition-colors cursor-pointer',
+            editorMode === PROMPT_ARGUMENT_EDITOR_MODES.JSON ? 'bg-base-100 text-base-content font-medium shadow-xs' : 'text-base-content/60 hover:text-base-content',
+          ]"
           @click="switchEditorMode(PROMPT_ARGUMENT_EDITOR_MODES.JSON)">
           <Code2 class="size-3" aria-hidden="true" />
           <span>JSON</span>
@@ -154,38 +160,57 @@ function handleRawJsonInput(inputEvent: Event): void {
       </div>
     </div>
 
-    <div v-if="editorMode === PROMPT_ARGUMENT_EDITOR_MODES.VISUAL" class="space-y-2">
-      <div v-for="(argumentItem, argumentIndex) in modelValue" :key="argumentIndex" class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-base-100/80 border border-base-300 rounded-xl p-2.5">
-        <input
-          type="text"
-          class="input input-xs input-bordered font-mono sm:col-span-4 bg-base-100"
-          placeholder="pullRequestId"
-          :value="argumentItem.name"
-          aria-label="Prompt argument name"
-          @input="updateArgumentField(argumentIndex, { name: ($event.target as HTMLInputElement).value })" />
-        <input
-          type="text"
-          class="input input-xs input-bordered sm:col-span-5 bg-base-100"
-          placeholder="Optional description"
-          :value="argumentItem.description ?? ''"
-          aria-label="Prompt argument description"
-          @input="updateArgumentField(argumentIndex, { description: ($event.target as HTMLInputElement).value })" />
-        <label class="flex items-center gap-1.5 text-xs sm:col-span-2 cursor-pointer">
+    <div v-if="editorMode === PROMPT_ARGUMENT_EDITOR_MODES.VISUAL" class="space-y-2.5">
+      <div v-if="modelValue.length > 0" class="rounded-md border border-base-300 bg-base-200/40 divide-y divide-base-300 overflow-hidden">
+        <div class="hidden sm:grid sm:grid-cols-12 gap-2 px-3 py-1.5 bg-base-200 text-[11px] font-medium text-base-content/55">
+          <span class="sm:col-span-4">Name</span>
+          <span class="sm:col-span-5">Description</span>
+          <span class="sm:col-span-2">Required</span>
+          <span class="sm:col-span-1 text-right"></span>
+        </div>
+
+        <div v-for="(argumentItem, argumentIndex) in modelValue" :key="argumentIndex" class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center px-3 py-2">
           <input
-            type="checkbox"
-            class="checkbox checkbox-primary checkbox-xs"
-            :checked="argumentItem.required"
-            @change="updateArgumentField(argumentIndex, { required: ($event.target as HTMLInputElement).checked })" />
-          <span>Required</span>
-        </label>
-        <div class="sm:col-span-1 flex justify-end">
-          <button type="button" class="btn btn-ghost btn-xs text-error cursor-pointer" aria-label="Remove argument" @click="removeArgumentRow(argumentIndex)">
-            <Trash2 class="size-3.5" aria-hidden="true" />
-          </button>
+            :id="`promptArgName-${argumentIndex}`"
+            :name="`promptArgName-${argumentIndex}`"
+            type="text"
+            class="input input-xs input-bordered font-mono sm:col-span-4 bg-base-100 border-base-300"
+            placeholder="pullRequestId"
+            :value="argumentItem.name"
+            aria-label="Prompt argument name"
+            @input="updateArgumentField(argumentIndex, { name: ($event.target as HTMLInputElement).value })" />
+          <input
+            :id="`promptArgDescription-${argumentIndex}`"
+            :name="`promptArgDescription-${argumentIndex}`"
+            type="text"
+            class="input input-xs input-bordered sm:col-span-5 bg-base-100 border-base-300"
+            placeholder="Optional description"
+            :value="argumentItem.description ?? ''"
+            aria-label="Prompt argument description"
+            @input="updateArgumentField(argumentIndex, { description: ($event.target as HTMLInputElement).value })" />
+          <label :for="`promptArgRequired-${argumentIndex}`" class="flex items-center gap-1.5 text-xs text-base-content/80 sm:col-span-2 cursor-pointer">
+            <input
+              :id="`promptArgRequired-${argumentIndex}`"
+              :name="`promptArgRequired-${argumentIndex}`"
+              type="checkbox"
+              class="checkbox checkbox-primary checkbox-xs"
+              :checked="argumentItem.required"
+              @change="updateArgumentField(argumentIndex, { required: ($event.target as HTMLInputElement).checked })" />
+            <span>Required</span>
+          </label>
+          <div class="sm:col-span-1 flex justify-end">
+            <button
+              type="button"
+              class="btn btn-ghost btn-xs btn-square size-6 min-h-0 text-base-content/45 hover:text-error cursor-pointer"
+              aria-label="Remove argument"
+              @click="removeArgumentRow(argumentIndex)">
+              <Trash2 class="size-3.5" aria-hidden="true" />
+            </button>
+          </div>
         </div>
       </div>
 
-      <button type="button" class="btn btn-outline btn-xs gap-1 cursor-pointer" @click="addArgumentRow">
+      <button type="button" class="btn btn-outline btn-xs border-base-300 gap-1 cursor-pointer" @click="addArgumentRow">
         <Plus class="size-3.5" aria-hidden="true" />
         <span>Add Argument</span>
       </button>
@@ -196,7 +221,8 @@ function handleRawJsonInput(inputEvent: Event): void {
         id="promptArgumentsInput"
         :value="rawJsonText"
         rows="4"
-        class="textarea textarea-bordered w-full font-mono text-xs bg-base-100"
+        spellcheck="false"
+        class="textarea textarea-bordered w-full font-mono text-xs bg-base-200 border-base-300 focus:border-primary"
         placeholder='[{ "name": "pullRequestId", "description": "PR ID", "required": true }]'
         @input="handleRawJsonInput"></textarea>
       <p v-if="jsonParseError" class="text-xs text-error m-0">{{ jsonParseError }}</p>

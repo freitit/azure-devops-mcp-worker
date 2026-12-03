@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ShieldAlert, ArrowLeft } from "lucide-vue-next";
+import { ArrowLeft, ShieldAlert } from "lucide-vue-next";
 import CenteredPageShell from "../../components/CenteredPageShell.vue";
 
 /**
@@ -26,32 +26,33 @@ defineProps<AccessDeniedPageProps>();
 </script>
 
 <template>
-  <CenteredPageShell max-width-class="max-w-lg" footer-text="Protected by Cloudflare Zero Trust Access">
-    <div class="flex flex-col items-center text-center gap-3">
-      <img :src="`${requestOrigin}/logo.png`" alt="Azure DevOps MCP Logo" class="size-14 rounded-xl border border-base-300 shadow-md object-cover" />
-      <div class="size-12 rounded-full bg-error/15 text-error flex items-center justify-center border border-error/30">
-        <ShieldAlert class="size-6" aria-hidden="true" />
-      </div>
-      <div class="space-y-1">
-        <span class="badge badge-error badge-soft font-mono text-xs font-semibold">HTTP {{ statusCode }}</span>
-        <h1 class="text-xl font-bold text-error">Skills Admin Access Denied ({{ statusCode }})</h1>
+  <CenteredPageShell max-width-class="max-w-lg" header-label="admin / access" footer-text="Protected by Cloudflare Zero Trust Access">
+    <div class="flex items-start gap-3.5">
+      <img :src="`${requestOrigin}/logo.png`" alt="Azure DevOps MCP Logo" class="size-9 rounded-md border border-base-300 object-cover shrink-0 mt-0.5" />
+      <div class="min-w-0 space-y-1">
+        <div class="inline-flex items-center gap-1.5 font-mono tabular-nums text-xs font-medium text-error">
+          <ShieldAlert class="size-3.5 shrink-0" aria-hidden="true" />
+          <span>HTTP {{ statusCode }}</span>
+        </div>
+        <h1 class="text-lg font-semibold tracking-tight text-base-content m-0">Skills Admin Access Denied ({{ statusCode }})</h1>
       </div>
     </div>
 
-    <div role="alert" class="alert alert-error alert-soft text-sm leading-relaxed">
+    <div role="alert" class="rounded-md border border-error/30 border-l-2 border-l-error bg-error/8 px-3.5 py-3 text-sm text-base-content leading-relaxed">
       <span>{{ reason }}</span>
     </div>
 
-    <div class="rounded-xl bg-base-100/80 border border-base-300 p-4 text-xs sm:text-sm text-base-content/80 leading-relaxed space-y-2">
+    <div class="rounded-md bg-base-100 border border-base-300 px-3.5 py-3 text-xs text-base-content/75 leading-relaxed">
       <p class="m-0">
-        Protect <code class="px-1.5 py-0.5 rounded bg-base-300/70 text-secondary font-mono text-xs">/admin/*</code> and
-        <code class="px-1.5 py-0.5 rounded bg-base-300/70 text-secondary font-mono text-xs">/api/admin/*</code> behind a Cloudflare Zero Trust Access Application with Google Identity Provider.
+        Protect <code class="px-1 py-0.5 rounded bg-base-200 border border-base-300 text-base-content font-mono text-[11px]">/admin/*</code> and
+        <code class="px-1 py-0.5 rounded bg-base-200 border border-base-300 text-base-content font-mono text-[11px]">/api/admin/*</code> behind a Cloudflare Zero Trust Access Application with Google
+        Identity Provider.
       </p>
     </div>
 
-    <div class="flex justify-center">
-      <a href="/" class="btn btn-outline btn-sm gap-2 cursor-pointer">
-        <ArrowLeft class="size-4" aria-hidden="true" />
+    <div class="flex justify-start pt-1">
+      <a href="/" class="btn btn-outline btn-sm border-base-300 gap-2 cursor-pointer">
+        <ArrowLeft class="size-3.5" aria-hidden="true" />
         <span>Return to Server Home</span>
       </a>
     </div>

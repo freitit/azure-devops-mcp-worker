@@ -6,34 +6,39 @@ import ThemeToggleButton from "./ThemeToggleButton.vue";
  */
 interface CenteredPageShellProps {
   /**
-   * @description Maximum width utility class applied to the main card container.
+   * @description Maximum width utility class applied to the main container.
    */
   maxWidthClass?: string;
 
   /**
-   * @description Optional footer caption rendered beneath the card.
+   * @description Quiet technical label displayed in the top-left utility strip above the main frame.
+   */
+  headerLabel?: string;
+
+  /**
+   * @description Optional footer caption rendered beneath the frame.
    */
   footerText?: string;
 }
 
 withDefaults(defineProps<CenteredPageShellProps>(), {
   maxWidthClass: "max-w-lg",
+  headerLabel: "Azure DevOps MCP",
   footerText: "Azure DevOps MCP Server • Cloudflare Workers",
 });
 </script>
 
 <template>
-  <div class="min-h-screen bg-base-100 text-base-content mcp-surface-grid flex flex-col items-center justify-center p-4 sm:p-6">
+  <div class="min-h-screen bg-base-100 text-base-content flex flex-col items-center justify-center px-4 py-8 sm:p-8">
     <div :class="['w-full', maxWidthClass]">
-      <div class="flex justify-end mb-3">
+      <div class="flex items-center justify-between mb-3 px-0.5">
+        <span class="text-xs font-mono text-base-content/55 tracking-tight">{{ headerLabel }}</span>
         <ThemeToggleButton :static-mode="true" />
       </div>
-      <main class="card bg-base-200/95 border border-base-300 shadow-2xl">
-        <div class="card-body p-6 sm:p-8 gap-5">
-          <slot />
-        </div>
+      <main class="rounded-lg bg-base-200 border border-base-300 workbench-card p-6 sm:p-7 space-y-5">
+        <slot />
       </main>
-      <footer class="mt-4 text-center text-xs text-base-content/60">
+      <footer class="mt-4 text-center text-xs text-base-content/50">
         {{ footerText }}
       </footer>
     </div>
